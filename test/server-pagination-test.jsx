@@ -182,6 +182,62 @@ test("server sorting without onSortChange cannot activate or reorder sortable he
   expect(within(screen.getByRole("columnheader", { name: "Name" })).getByRole("button")).toBeInTheDocument();
 });
 
+test("sortModel cannot activate a server sort indicator without onSortChange", () => {
+  render(
+    <UniversalTable
+      {...server}
+      data={makeRows(2)}
+      onPaginationChange={jest.fn()}
+      sortModel={{ column: "name", direction: "desc" }}
+    />,
+  );
+  const header = screen.getByRole("columnheader", { name: /^Name/ });
+  expect(header).not.toHaveAttribute("aria-sort");
+  expect(within(header).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.queryByText("sorted descending")).not.toBeInTheDocument();
+});
+
+test("client sorting state cannot leak a sort indicator into server mode without onSortChange and is restored on return", async () => {
+  const user = userEvent.setup();
+  const data = [{ id: 1, name: "Zulu" }, { id: 2, name: "Alpha" }];
+  const clientHeaders = [{ id: "name", label: "Name" }, { id: "notes", label: "Notes" }];
+  const { rerender } = render(<UniversalTable data={data} headers={clientHeaders} />);
+  await user.click(screen.getByText("Name"));
+  expect(screen.getByRole("columnheader", { name: /^Name/ })).toHaveAttribute("aria-sort", "ascending");
+  expect(screen.getAllByRole("cell", { name: /Zulu|Alpha/ }).map((cell) => cell.textContent)).toEqual(["Alpha", "Zulu"]);
+
+  rerender(<UniversalTable {...server} data={data} onPaginationChange={jest.fn()} />);
+  const serverHeader = screen.getByRole("columnheader", { name: /^Name/ });
+  expect(serverHeader).not.toHaveAttribute("aria-sort");
+  expect(within(serverHeader).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getAllByRole("cell", { name: /Zulu|Alpha/ }).map((cell) => cell.textContent)).toEqual(["Zulu", "Alpha"]);
+
+  rerender(<UniversalTable data={data} headers={clientHeaders} />);
+  const clientHeader = screen.getByRole("columnheader", { name: /^Name/ });
+  expect(clientHeader).toHaveAttribute("aria-sort", "ascending");
+  expect(within(clientHeader).getByRole("button")).toBeInTheDocument();
+  expect(screen.getAllByRole("cell", { name: /Zulu|Alpha/ }).map((cell) => cell.textContent)).toEqual(["Alpha", "Zulu"]);
+});
+
+test("controlled server sorting still shows and updates its indicator with onSortChange", async () => {
+  const user = userEvent.setup();
+  const onSortChange = jest.fn();
+  render(
+    <UniversalTable
+      {...server}
+      data={makeRows(2)}
+      onPaginationChange={jest.fn()}
+      onSortChange={onSortChange}
+      sortModel={{ column: "name", direction: "desc" }}
+    />,
+  );
+  const header = screen.getByRole("columnheader", { name: /^Name/ });
+  expect(header).toHaveAttribute("aria-sort", "descending");
+  expect(screen.getByText("sorted descending")).toBeInTheDocument();
+  await user.click(within(header).getByRole("button"));
+  expect(onSortChange).toHaveBeenLastCalledWith({ column: "name", direction: "asc" });
+});
+
 test("server search requires only its callback to appear and clearing emits an empty query", async () => {
   const user = userEvent.setup();
   const onSearchChange = jest.fn();

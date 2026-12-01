@@ -42,7 +42,13 @@ function EnhancedTableHead(props) {
             key={headCell.id}
             align={headCell.numeric ? "right" : "left"}
             padding="normal"
-            sortDirection={orderBy === headCell.id ? order : false}
+            sortDirection={
+              serverSorting && !canServerSort
+                ? false
+                : orderBy === headCell.id
+                  ? order
+                  : false
+            }
           >
             {serverSorting && (!canServerSort || !headCell.sortable || headCell.subRow) ? (
               headCell.label
