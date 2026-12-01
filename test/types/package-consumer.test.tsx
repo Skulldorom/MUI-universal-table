@@ -2,6 +2,8 @@ import React from "react";
 import UniversalTable, { UniversalTable as NamedUniversalTable } from "../../src/index.js";
 import type {
   AsyncLoadingPayload,
+  PaginationModel,
+  SortModel,
   TableHeader,
   UniversalTableProps,
 } from "../../src/index.d.ts";
@@ -60,11 +62,42 @@ const syncProps: UniversalTableProps = {
   },
 };
 
+const serverProps = {
+  paginationMode: "server",
+  page: 1,
+  pageSize: 5,
+  rowCount: 50,
+  onPaginationChange: (pagination) => {
+    const next: PaginationModel = pagination;
+    next.page.toFixed();
+  },
+  sortingMode: "server",
+  sortModel: { column: "name", direction: "asc" },
+  onSortChange: (sort) => {
+    const next: SortModel = sort;
+    next.column.toUpperCase();
+  },
+  filterMode: "server",
+  searchTerm: "",
+  onSearchChange: (term) => term.trim(),
+  data: rows,
+  headers,
+  pageSizeOptions: [5, 10, 25, 50],
+  showPagination: true,
+  showToolbar: false,
+} satisfies UniversalTableProps;
+
+// @ts-expect-error Controlled server pagination requires a total and a callback.
+const incompleteServerProps: UniversalTableProps = { data: rows, headers, paginationMode: "server", page: 0, pageSize: 5 };
+// @ts-expect-error Legacy async fetching cannot be combined with the controlled server mode.
+const mixedModes: UniversalTableProps = { ...serverProps, asyncPages: 2, setLoading: () => {} };
+
 export function ConsumerExamples() {
   return (
     <>
       <UniversalTable {...asyncProps} />
       <UniversalTable {...syncProps} />
+      <UniversalTable {...serverProps} />
       <NamedUniversalTable
         data={[{ id: 1, children: rows }]}
         headers={nestedHeaders}

@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = process.cwd();
 const workspace = await mkdtemp(join(tmpdir(), "mui-universal-table-consumer-"));
 const sourceDirectory = join(workspace, "src");
+const muiVersion = process.env.MUI_CONSUMER_VERSION ?? "^9.2.0";
+const reactVersion = process.env.REACT_CONSUMER_VERSION ?? "^19.2.8";
+const reactMajor = reactVersion.match(/\d+/)[0];
 
 try {
   await writeFile(
@@ -17,13 +20,15 @@ try {
         dependencies: {
           "@emotion/react": "^11.14.0",
           "@emotion/styled": "^11.14.1",
-          "@mui/icons-material": "^9.2.0",
-          "@mui/material": "^9.2.0",
-          "mui-universal-table": "file:./package",
-          "react": "^19.2.8",
-          "react-dom": "^19.2.8",
+          "@mui/icons-material": muiVersion,
+          "@mui/material": muiVersion,
+          "mui-universal-table": "file:./mui-universal-table.tgz",
+          "react": reactVersion,
+          "react-dom": reactVersion,
         },
         devDependencies: {
+          "@types/react": `^${reactMajor}.0.0`,
+          "@types/react-dom": `^${reactMajor}.0.0`,
           "@vitejs/plugin-react": "^6.1.1",
           vite: "^8.3.2",
         },
@@ -43,7 +48,19 @@ try {
   await mkdir(sourceDirectory);
   await writeFile(
     join(sourceDirectory, "main.jsx"),
-    'import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { UniversalTable } from "mui-universal-table";\n\ncreateRoot(document.getElementById("root")).render(\n  <UniversalTable data={[]} headers={[]} name="Consumer smoke test" loading={false} />,\n);\n',
+    `import React from "react";
+import { UniversalTable } from "mui-universal-table";
+${reactMajor === "17" ? 'import { render } from "react-dom";' : 'import { createRoot } from "react-dom/client";'}
+const root = document.getElementById("root");
+function Orders() {
+  const [pagination, setPagination] = React.useState({ page: 1, pageSize: 5 });
+  return <UniversalTable
+    paginationMode="server" {...pagination} rowCount={7} onPaginationChange={setPagination}
+    data={[{ name: "Later order" }]} headers={[{ id: "name", label: "Name" }]}
+  />;
+}
+${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<Orders />);'}
+`,
   );
 
   const packageOutput = execFileSync(
@@ -55,36 +72,44 @@ try {
   const packageInfo = Array.isArray(packageResult)
     ? packageResult[0]
     : Object.values(packageResult)[0];
-  execFileSync("tar", [
-    "-xzf",
-    join(workspace, packageInfo.filename),
-    "-C",
-    workspace,
-  ]);
+  await rename(join(workspace, packageInfo.filename), join(workspace, "mui-universal-table.tgz"));
 
   execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
     cwd: workspace,
     stdio: "inherit",
   });
+  const typeFixture = await readFile(join(root, "test/types/package-consumer.test.tsx"), "utf8");
+  await writeFile(join(sourceDirectory, "typecheck.tsx"), typeFixture.replace(/\.\.\/\.\.\/src\/index\.(?:js|d\.ts)/g, "mui-universal-table"));
+  execFileSync(join(root, "node_modules", ".bin", "tsc"), [
+    "--noEmit", "--strict", "--skipLibCheck", "--target", "es2022", "--module", "esnext",
+    "--moduleResolution", "bundler", "--jsx", "react-jsx", "src/typecheck.tsx",
+  ], { cwd: workspace, stdio: "inherit" });
+
   execFileSync(
     process.execPath,
     [
       "--input-type=module",
       "-e",
       `import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { UniversalTable } from "mui-universal-table";
+import { createRequire } from "node:module";
 
+const require = createRequire(import.meta.url);
+const { renderToStaticMarkup } = require("react-dom/server");
+const { UniversalTable } = require("mui-universal-table");
 const markup = renderToStaticMarkup(
   React.createElement(UniversalTable, {
-    data: [],
-    headers: [],
-    name: "Consumer runtime test",
-    loading: false,
+    data: [{ name: "Later order" }],
+    headers: [{ id: "name", label: "Name" }],
+    paginationMode: "server",
+    page: 1,
+    pageSize: 5,
+    rowCount: 7,
+    onPaginationChange() {},
+    onReload() {},
   }),
 );
-if (!markup.includes("Consumer runtime test")) {
-  throw new Error("Packed UniversalTable did not render expected SSR output");
+if (!markup.includes("Later order") || !markup.includes("6–7 of 7")) {
+  throw new Error("Packed UniversalTable did not render the controlled page and total");
 }
 console.log("Packed package production runtime execution passed.");
 `,

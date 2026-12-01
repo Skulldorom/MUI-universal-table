@@ -12,6 +12,18 @@ export interface AsyncLoadingPayload {
   pages: number;
 }
 
+export interface PaginationModel {
+  /** Zero-based UI page index. */
+  page: number;
+  pageSize: number;
+}
+
+export interface SortModel {
+  /** The header ID; use an empty string for no active sort. */
+  column: string;
+  direction: "asc" | "desc";
+}
+
 export interface TableHeader {
   id: string;
   label: string;
@@ -52,8 +64,12 @@ interface UniversalTableCommonProps {
   totalPages?: number;
   /** Loading state for reload button */
   reloadBtnLoading?: boolean;
-  /** Whether this is a nested sub-table */
+  /** Nested styling; hides the toolbar and pagination unless explicitly enabled. */
   subTable?: boolean;
+  /** Defaults to !subTable. In client mode, false displays all matching rows. */
+  showPagination?: boolean;
+  /** Defaults to !subTable. */
+  showToolbar?: boolean;
   /** Hide badges on expandable rows */
   hideBadge?: boolean;
   /** Enable row selection */
@@ -74,6 +90,15 @@ export interface UniversalTableSyncProps extends UniversalTableCommonProps {
   /** Function to control loading state in synchronous mode (legacy — prefer onReload) */
   setLoading?: (loading: boolean) => void;
   asyncPages?: undefined;
+  paginationMode?: "client";
+  sortingMode?: "client" | "server";
+  filterMode?: "client" | "server";
+  /** Optional controlled server sort state. */
+  sortModel?: SortModel;
+  onSortChange?: (sort: SortModel) => void;
+  /** Optional controlled server search text. */
+  searchTerm?: string;
+  onSearchChange?: (searchTerm: string) => void;
 }
 
 export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
@@ -81,9 +106,19 @@ export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
   setLoading: (loading: AsyncLoadingPayload) => void;
   /** Enables async search/sort payload mode and supplies total async pages */
   asyncPages: number;
+  paginationMode?: "client";
+  sortingMode?: "client";
+  filterMode?: "client";
 }
 
-export type UniversalTableProps = UniversalTableSyncProps | UniversalTableAsyncProps;
+export interface UniversalTableServerProps extends Omit<UniversalTableSyncProps, "paginationMode">, PaginationModel {
+  paginationMode: "server";
+  /** Authoritative number of matching records across all pages. */
+  rowCount: number;
+  onPaginationChange: (pagination: PaginationModel) => void;
+}
+
+export type UniversalTableProps = UniversalTableSyncProps | UniversalTableAsyncProps | UniversalTableServerProps;
 
 declare const UniversalTable: FC<UniversalTableProps>;
 

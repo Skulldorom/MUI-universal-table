@@ -1,6 +1,6 @@
-# Async / Server-side Usage
+# Legacy async usage
 
-Use async mode when your API handles searching and sorting.
+`asyncPages` requests a fixed batch of pages and paginates the supplied rows locally. It is not controlled server pagination. For one backend page at a time and an authoritative total, see [Controlled server-side tables](./controlled-server). Existing async consumers do not need to migrate.
 
 ## 1) Enable async mode
 
@@ -32,6 +32,7 @@ When async mode is enabled, the table sends a payload object to `setLoading`:
 
 The table calls `setLoading` with the same payload shape for:
 
+- Initial mount
 - Search (debounced by 500ms)
 - Sort (when clicking sortable headers)
 - Reload (when using the reload button)
