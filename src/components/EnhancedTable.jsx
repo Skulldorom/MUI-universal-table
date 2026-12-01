@@ -41,7 +41,7 @@ function EnhancedTable(props) {
     asyncPages,
   } = props;
   const dense = true;
-  const serverSorting = Boolean(onServerSort);
+  const serverSorting = Boolean(props.serverSorting);
   const isServerPaginated = Boolean(serverPagination);
   const {
     page: clientPage,
@@ -92,12 +92,12 @@ function EnhancedTable(props) {
   );
 
   const visibleRows = React.useMemo(() => {
-    const ordered = serverSorting
+    const ordered = props.serverSorting
       ? rows
       : stableSort(rows, getComparator(order, orderBy), headers, orderBy);
     if (isServerPaginated) return ordered;
     return ordered.slice(page * effectiveRowsPerPage, (page + 1) * effectiveRowsPerPage);
-  }, [effectiveRowsPerPage, headers, order, orderBy, page, rows, serverSorting, isServerPaginated]);
+  }, [effectiveRowsPerPage, headers, order, orderBy, page, rows, props.serverSorting, isServerPaginated]);
 
   const numSelected = serverPagination
     ? rows.filter((row) => isSelected(row[selectID])).length
@@ -119,6 +119,7 @@ function EnhancedTable(props) {
               orderBy={orderBy}
               onRequestSort={onServerSort ?? handleSort}
               serverSorting={serverSorting}
+              canServerSort={Boolean(onServerSort)}
               headings={headers}
               selectRows={props.selectRows}
               numSelected={numSelected}
@@ -191,6 +192,7 @@ EnhancedTable.propTypes = {
     onPaginationChange: PropTypes.func.isRequired,
   }),
   onServerSort: PropTypes.func,
+  serverSorting: PropTypes.bool,
   hideBadge: PropTypes.bool,
   loading: PropTypes.bool,
   selectRows: PropTypes.bool,

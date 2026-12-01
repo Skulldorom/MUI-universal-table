@@ -113,7 +113,7 @@ function MyTable() {
 />
 ```
 
-Initialize `pagination` to `{ page: 0, pageSize: 5 }` for five rows. Pass only the current backend page and the total matching count. The table uses one MUI footer and does not fetch or re-slice server data. Server pagination defaults to server sorting and filtering; use `sortable: true` to enable server sort actions. The parent owns requests and resets `page` to `0` on search, sort, or advanced filter changes. Size changes already propose page `0`.
+Initialize `pagination` to `{ page: 0, pageSize: 5 }` for five rows. Pass only the current backend page and the total matching count. The table uses one MUI footer and does not fetch or re-slice server data. Server pagination defaults to server sorting and filtering; use `sortable: true` to enable server sort actions. Server mode only shows controls it can service: without `onSortChange`, sortable headers are noninteractive, and without `onSearchChange` the built-in search is hidden. The parent owns requests and resets `page` to `0` on search, sort, or advanced filter changes. Size changes already propose page `0`.
 
 Expandable `subRow` headers do not require `subTable`. Keep `subTable` for nested styling; `showPagination` and `showToolbar` override its existing defaults independently. Use a stable `selectID` for selection across server pages. Keep `asyncPages` for existing batch-loaded tables; do not combine it with controlled server modes.
 

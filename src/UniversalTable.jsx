@@ -46,6 +46,9 @@ export default function UniversalTable({
   const serverPagination = paginationMode === "server";
   const serverSorting = sortingMode === "server";
   const serverFiltering = filterMode === "server";
+  const canSearch = !serverFiltering || typeof onSearchChange === "function";
+  const canSortOnServer = serverSorting && typeof onSortChange === "function";
+  const canReload = typeof onReload === "function" || typeof setLoading === "function";
   const async = typeof asyncPages === "number" && asyncPages > 0;
 
   if (async && (serverPagination || serverSorting || serverFiltering)) {
@@ -191,16 +194,12 @@ export default function UniversalTable({
           selectIcon={selectIcon}
         />
         <TableTitle name={name} subTable={subTable} />
-        {showToolbar && (
+        {showToolbar && (canSearch || canReload) && (
           <TableToolbarContent
-            onReload={
-              typeof onReload === "function" || typeof setLoading === "function"
-                ? handleReload
-                : undefined
-            }
+            onReload={canReload ? handleReload : undefined}
             reloadBtnLoading={reloadBtnLoading}
             searchTerm={searchTerm}
-            onSearchChange={handleSearch}
+            onSearchChange={canSearch ? handleSearch : undefined}
             name={name}
             persistSearch={persistSearch}
           />
@@ -214,7 +213,8 @@ export default function UniversalTable({
           serverPagination={
             serverPagination ? { page, pageSize, rowCount, onPaginationChange } : undefined
           }
-          onServerSort={serverSorting ? handleServerSort : undefined}
+          serverSorting={serverSorting}
+          onServerSort={canSortOnServer ? handleServerSort : undefined}
           hideBadge={hideBadge}
           loading={loading}
           selectRows={selectRows}
@@ -272,8 +272,10 @@ UniversalTable.propTypes = {
     column: PropTypes.string.isRequired,
     direction: PropTypes.oneOf(["asc", "desc"]).isRequired,
   }),
+  /** Server sort callback. If omitted in server sort mode, headers are noninteractive. */
   onSortChange: PropTypes.func,
   filterMode: PropTypes.oneOf(["client", "server"]),
   searchTerm: PropTypes.string,
+  /** Server search callback. If omitted in server filter mode, built-in search is hidden. */
   onSearchChange: PropTypes.func,
 };

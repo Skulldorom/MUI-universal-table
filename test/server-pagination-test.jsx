@@ -158,9 +158,72 @@ test("external search and sort state updates are reflected without emitting call
   expect(onSortChange).not.toHaveBeenCalled();
 });
 
+test("server filtering without onSearchChange hides search while unrelated toolbar actions remain", () => {
+  const onReload = jest.fn();
+  render(<UniversalTable {...server} data={makeRows(5)} onPaginationChange={jest.fn()} onReload={onReload} />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /reload/i })).toBeInTheDocument();
+  expect(screen.getByText("1–5 of 12")).toBeInTheDocument();
+});
+
+test("server sorting without onSortChange cannot activate or reorder sortable headers", async () => {
+  const user = userEvent.setup();
+  const data = [{ id: 1, name: "Zulu" }, { id: 2, name: "Alpha" }];
+  const props = { ...server, data, onPaginationChange: jest.fn() };
+  const { rerender } = render(<UniversalTable {...props} />);
+  const nameHeader = screen.getByRole("columnheader", { name: "Name" });
+  expect(within(nameHeader).queryByRole("button")).not.toBeInTheDocument();
+  expect(nameHeader).not.toHaveAttribute("aria-sort");
+  await user.click(within(nameHeader).getByText("Name"));
+  expect(nameHeader).not.toHaveAttribute("aria-sort");
+  expect(screen.getAllByRole("cell", { name: /Zulu|Alpha/ }).map((cell) => cell.textContent)).toEqual(["Zulu", "Alpha"]);
+
+  rerender(<UniversalTable {...props} onSortChange={jest.fn()} />);
+  expect(within(screen.getByRole("columnheader", { name: "Name" })).getByRole("button")).toBeInTheDocument();
+});
+
+test("server search requires only its callback to appear and clearing emits an empty query", async () => {
+  const user = userEvent.setup();
+  const onSearchChange = jest.fn();
+  const { rerender } = render(<UniversalTable {...server} data={makeRows(2)} onPaginationChange={jest.fn()} />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+  rerender(<UniversalTable {...server} data={makeRows(2)} onPaginationChange={jest.fn()} onSearchChange={onSearchChange} />);
+  const search = screen.getByRole("textbox");
+  fireEvent.change(search, { target: { value: "Order 99" } });
+  expect(onSearchChange).toHaveBeenLastCalledWith("Order 99");
+  expect(search).toHaveValue("Order 99");
+  await user.click(screen.getByTestId("ClearIcon").closest("button"));
+  expect(onSearchChange).toHaveBeenLastCalledWith("");
+  expect(screen.getAllByRole("cell", { name: /^Order / })).toHaveLength(2);
+});
+
+test("switching between client and server filtering changes control ownership without losing local rows", () => {
+  const data = [{ id: 1, name: "Zulu" }, { id: 2, name: "Alpha" }];
+  const onSearchChange = jest.fn();
+  const { rerender } = render(<UniversalTable data={data} headers={headers} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Zulu" } });
+  expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+  expect(onSearchChange).not.toHaveBeenCalled();
+
+  rerender(<UniversalTable {...server} data={data} onPaginationChange={jest.fn()} onSearchChange={onSearchChange} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Alpha" } });
+  expect(onSearchChange).toHaveBeenLastCalledWith("Alpha");
+  expect(screen.getByText("Zulu")).toBeInTheDocument();
+  expect(screen.getByText("Alpha")).toBeInTheDocument();
+
+  rerender(<UniversalTable {...server} data={data} onPaginationChange={jest.fn()} />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByText("Zulu")).toBeInTheDocument();
+
+  rerender(<UniversalTable data={data} headers={headers} />);
+  expect(screen.queryByText("Zulu")).not.toBeInTheDocument();
+  expect(screen.getByText("Alpha")).toBeInTheDocument();
+});
+
 test("expandable subRow and custom cells coexist with one top-level footer", async () => {
   const user = userEvent.setup();
-  render(<UniversalTable {...server} page={1} onPaginationChange={jest.fn()} data={[{
+  render(<UniversalTable {...server} page={1} onPaginationChange={jest.fn()} onSearchChange={jest.fn()} data={[{
     id: 6, name: "Order 6", children: [{ name: "Detail item" }],
   }]} headers={[
     { id: "children", label: "Details", subRow: true, headers: [headers[0]], subTitle: "Details table" },
@@ -185,7 +248,7 @@ test("subTable retains legacy defaults and can opt into client or server paginat
   expect(screen.getByText("1–5 of 6")).toBeInTheDocument();
   expect(screen.queryByText("Order 5")).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-  rerender(<UniversalTable {...server} subTable showPagination showToolbar data={makeRows(5, 5)} page={1} onPaginationChange={jest.fn()} />);
+  rerender(<UniversalTable {...server} subTable showPagination showToolbar data={makeRows(5, 5)} page={1} onPaginationChange={jest.fn()} onSearchChange={jest.fn()} />);
   expect(screen.getByText("6–10 of 12")).toBeInTheDocument();
   expect(screen.getByText("Order 5")).toBeInTheDocument();
   expect(screen.getByRole("textbox")).toBeInTheDocument();

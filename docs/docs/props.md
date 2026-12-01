@@ -30,12 +30,12 @@
 | `rowCount` | `number` | Required in server pagination; authoritative total matching rows. |
 | `onPaginationChange` | `({ page, pageSize }) => void` | Required in server pagination. Size changes propose page `0`. |
 | `pageSizeOptions` | `number[]` | Defaults to `[5, 10, 25, 50, 100]` in server mode. Server options must be positive; `[]` hides the size selector. Client mode keeps its existing defaults. |
-| `sortingMode` | `"client" \| "server"` | Defaults to `paginationMode`. Server mode does not reorder rows. |
+| `sortingMode` | `"client" \| "server"` | Defaults to `paginationMode`. Server mode does not reorder rows. Without `onSortChange`, sortable headers are noninteractive labels. |
 | `sortModel` | `{ column: string, direction: "asc" \| "desc" }` | Optional controlled server sort indicator. Empty `column` means no active sort. |
-| `onSortChange` | `(sortModel) => void` | Sort request for a `sortable: true` header in server mode. |
-| `filterMode` | `"client" \| "server"` | Defaults to `paginationMode`. Server mode does not filter rows locally. |
+| `onSortChange` | `(sortModel) => void` | Sort request for a `sortable: true` header in server mode. Required to make server sort headers interactive. |
+| `filterMode` | `"client" \| "server"` | Defaults to `paginationMode`. Server mode does not filter rows locally. Without `onSearchChange`, built-in search is hidden. |
 | `searchTerm` | `string` | Optional controlled search text in server mode. |
-| `onSearchChange` | `(searchTerm: string) => void` | Immediate server-mode search request, including `""` to clear. |
+| `onSearchChange` | `(searchTerm: string) => void` | Immediate server-mode search request, including `""` to clear. Required to show built-in search. |
 | `showPagination` | `boolean` | Defaults to `!subTable`. Hiding client pagination renders all matching rows. |
 | `showToolbar` | `boolean` | Defaults to `!subTable`. Set to `false` with application-owned search/reload controls. |
 

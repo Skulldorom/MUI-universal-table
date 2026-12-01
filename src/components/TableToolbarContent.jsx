@@ -30,12 +30,14 @@ function TableToolbarContent({
         <Box sx={{ flex: "1 1 100%" }} id="tableTitle">
           <ReloadBtn onReload={onReload} loading={reloadBtnLoading} />
         </Box>
-        <SearchArea
-          current={searchTerm}
-          setFinalVal={onSearchChange}
-          searchName={name}
-          persistSearch={persistSearch}
-        />
+        {onSearchChange && (
+          <SearchArea
+            current={searchTerm}
+            setFinalVal={onSearchChange}
+            searchName={name}
+            persistSearch={persistSearch}
+          />
+        )}
       </Stack>
     </Toolbar>
   );
@@ -45,7 +47,7 @@ TableToolbarContent.propTypes = {
   onReload: PropTypes.func,
   reloadBtnLoading: PropTypes.bool,
   searchTerm: PropTypes.string,
-  onSearchChange: PropTypes.func.isRequired,
+  onSearchChange: PropTypes.func,
   name: PropTypes.string,
   persistSearch: PropTypes.bool,
 };

@@ -93,11 +93,19 @@ export interface UniversalTableSyncProps extends UniversalTableCommonProps {
   paginationMode?: "client";
   sortingMode?: "client" | "server";
   filterMode?: "client" | "server";
-  /** Optional controlled server sort state. */
+  /** Optional controlled server sort indicator. Empty `column` means unsorted. */
   sortModel?: SortModel;
+  /**
+   * Server sort request. If omitted in server sorting mode, sortable headers
+   * render as noninteractive labels so no false sort state can appear.
+   */
   onSortChange?: (sort: SortModel) => void;
   /** Optional controlled server search text. */
   searchTerm?: string;
+  /**
+   * Server search request, including `""` to clear. If omitted in server
+   * filtering mode, the built-in search control is hidden.
+   */
   onSearchChange?: (searchTerm: string) => void;
 }
 

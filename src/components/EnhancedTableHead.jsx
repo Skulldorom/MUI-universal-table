@@ -21,6 +21,7 @@ function EnhancedTableHead(props) {
     onSelectAllClick,
     async,
     serverSorting,
+    canServerSort,
   } = props;
 
   return (
@@ -43,7 +44,7 @@ function EnhancedTableHead(props) {
             padding="normal"
             sortDirection={orderBy === headCell.id ? order : false}
           >
-            {serverSorting && (!headCell.sortable || headCell.subRow) ? (
+            {serverSorting && (!canServerSort || !headCell.sortable || headCell.subRow) ? (
               headCell.label
             ) : (
               <TableSortLabel
@@ -80,6 +81,7 @@ EnhancedTableHead.propTypes = {
   onSelectAllClick: PropTypes.func,
   async: PropTypes.bool,
   serverSorting: PropTypes.bool,
+  canServerSort: PropTypes.bool,
 };
 
 export default EnhancedTableHead;
