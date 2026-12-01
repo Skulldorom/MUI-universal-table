@@ -1,7 +1,6 @@
 import React from "react";
 
-function getInitialRowsPerPage({ rows, subTable, pageSizeOptions }) {
-  if (subTable) return rows.length;
+function getInitialRowsPerPage(pageSizeOptions) {
   if (Array.isArray(pageSizeOptions) && pageSizeOptions.length > 0) {
     return pageSizeOptions[0];
   }
@@ -9,8 +8,6 @@ function getInitialRowsPerPage({ rows, subTable, pageSizeOptions }) {
 }
 
 export default function useEnhancedTableState({
-  rows,
-  subTable,
   pageSizeOptions,
   resetFlag,
   apiCall,
@@ -23,7 +20,7 @@ export default function useEnhancedTableState({
 }) {
   const [pagination, setPagination] = React.useState(() => ({
     page: 0,
-    rowsPerPage: getInitialRowsPerPage({ rows, subTable, pageSizeOptions }),
+    rowsPerPage: getInitialRowsPerPage(pageSizeOptions),
     resetFlag,
   }));
 
@@ -43,9 +40,6 @@ export default function useEnhancedTableState({
       };
     });
   }, [resetFlag]);
-
-  const page = pagination.page;
-  const rowsPerPage = subTable ? rows.length : pagination.rowsPerPage;
 
   const handleRequestSort = React.useCallback(
     (property) => {
@@ -85,8 +79,8 @@ export default function useEnhancedTableState({
   return {
     order,
     orderBy,
-    page,
-    rowsPerPage,
+    page: pagination.page,
+    rowsPerPage: pagination.rowsPerPage,
     handleChangePage,
     handleChangeRowsPerPage,
     handleSort,

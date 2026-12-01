@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { Button, Tooltip } from "@mui/material";
-import RefreshIcon from "@mui/icons-material/Refresh";
+import { Refresh as RefreshIcon } from "@mui/icons-material";
 
 function ReloadBtn({ loading, onReload }) {
   const canReload = typeof onReload === "function";

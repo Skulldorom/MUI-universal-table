@@ -1,8 +1,9 @@
 import React from "react";
 import { getSearchableColumnIds, filterRows } from "../utils/tableUtils";
 
-export default function useSearchableRows(data, headers, async) {
-  const [searchTerm, setSearchTerm] = React.useState("");
+export default function useSearchableRows(data, headers, skipFilter, controlledSearchTerm) {
+  const [localSearchTerm, setLocalSearchTerm] = React.useState("");
+  const searchTerm = controlledSearchTerm ?? localSearchTerm;
 
   const filterOptions = React.useMemo(
     () => getSearchableColumnIds(headers),
@@ -10,13 +11,13 @@ export default function useSearchableRows(data, headers, async) {
   );
 
   const rows = React.useMemo(
-    () => (async ? data : filterRows(data, searchTerm, filterOptions)),
-    [async, data, filterOptions, searchTerm],
+    () => (skipFilter ? data : filterRows(data, searchTerm, filterOptions)),
+    [skipFilter, data, filterOptions, searchTerm],
   );
 
   return {
     rows,
     searchTerm,
-    setSearchTerm,
+    setSearchTerm: setLocalSearchTerm,
   };
 }

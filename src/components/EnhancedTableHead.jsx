@@ -20,6 +20,8 @@ function EnhancedTableHead(props) {
     rowCount,
     onSelectAllClick,
     async,
+    serverSorting,
+    canServerSort,
   } = props;
 
   return (
@@ -40,23 +42,33 @@ function EnhancedTableHead(props) {
             key={headCell.id}
             align={headCell.numeric ? "right" : "left"}
             padding="normal"
-            sortDirection={orderBy === headCell.id ? order : false}
+            sortDirection={
+              serverSorting && !canServerSort
+                ? false
+                : orderBy === headCell.id
+                  ? order
+                  : false
+            }
           >
-            <TableSortLabel
-              active={orderBy === headCell.id}
-              direction={orderBy === headCell.id ? order : "asc"}
-              onClick={() =>
-                onRequestSort(headCell.id, headCell.sortable && async)
-              }
-              disabled={headCell.subRow}
-            >
-              {headCell.label}
-              {orderBy === headCell.id ? (
-                <Box component="span" sx={visuallyHidden}>
-                  {order === "desc" ? "sorted descending" : "sorted ascending"}
-                </Box>
-              ) : undefined}
-            </TableSortLabel>
+            {serverSorting && (!canServerSort || !headCell.sortable || headCell.subRow) ? (
+              headCell.label
+            ) : (
+              <TableSortLabel
+                active={orderBy === headCell.id}
+                direction={orderBy === headCell.id ? order : "asc"}
+                onClick={() =>
+                  onRequestSort(headCell.id, headCell.sortable && async)
+                }
+                disabled={headCell.subRow}
+              >
+                {headCell.label}
+                {orderBy === headCell.id ? (
+                  <Box component="span" sx={visuallyHidden}>
+                    {order === "desc" ? "sorted descending" : "sorted ascending"}
+                  </Box>
+                ) : undefined}
+              </TableSortLabel>
+            )}
           </TableCell>
         ))}
       </TableRow>
@@ -74,6 +86,8 @@ EnhancedTableHead.propTypes = {
   rowCount: PropTypes.number,
   onSelectAllClick: PropTypes.func,
   async: PropTypes.bool,
+  serverSorting: PropTypes.bool,
+  canServerSort: PropTypes.bool,
 };
 
 export default EnhancedTableHead;

@@ -77,7 +77,7 @@ function MyTable() {
 | `headers`          | `array`    | **required** | Array of header configuration objects                                                                                                                     |
 | `name`             | `string`   | -            | Table title                                                                                                                                               |
 | `loading`          | `bool`     | `false`      | Shows skeleton loading state over the table                                                                                                               |
-| `setLoading`       | `func`     | -            | Called when the table needs new data. In async mode receives a payload object (see [Async Mode](#async--server-side-mode)); otherwise called with `true`  |
+| `setLoading`       | `func`     | -            | Called when the table needs new data. In async mode receives a payload object (see [Legacy Async Mode](https://skulldorom.github.io/MUI-universal-table/docs/async-usage)); otherwise called with `true`  |
 | `onReload`         | `func`     | -            | Preferred reload callback — fires when the user clicks the reload button. Takes priority over `setLoading` for reload                                     |
 | `asyncPages`       | `number`   | -            | Enables server-side search and sort. Set to the number of pages to request. When provided, `setLoading` is called with a payload object instead of `true` |
 | `selectRows`       | `bool`     | `false`      | Enable row selection                                                                                                                                      |
@@ -93,6 +93,32 @@ function MyTable() {
 | `pageSizeOptions`  | `number[]` | -            | Override default page size options (e.g. `[10, 25, 50]`)                                                                                                  |
 | `persistSearch`    | `bool`     | `false`      | Persist the search term to `sessionStorage` (requires `name` prop)                                                                                        |
 
+## Controlled server-side pagination
+
+```jsx
+<UniversalTable
+  data={rows}
+  headers={headers}
+  loading={loading}
+  paginationMode="server"
+  page={pagination.page}
+  pageSize={pagination.pageSize}
+  rowCount={totalMatchingRows}
+  pageSizeOptions={[5, 10, 25, 50]}
+  onPaginationChange={setPagination}
+  sortingMode="server"
+  onSortChange={handleSort}
+  filterMode="server"
+  onSearchChange={handleSearch}
+/>
+```
+
+Initialize `pagination` to `{ page: 0, pageSize: 5 }` for five rows. Pass only the current backend page and the total matching count. The table uses one MUI footer and does not fetch or re-slice server data. Server pagination defaults to server sorting and filtering; use `sortable: true` to enable server sort actions. Server mode only shows controls it can service: without `onSortChange`, sortable headers are noninteractive, and without `onSearchChange` the built-in search is hidden. The parent owns requests and resets `page` to `0` on search, sort, or advanced filter changes. Size changes already propose page `0`.
+
+Expandable `subRow` headers do not require `subTable`. Keep `subTable` for nested styling; `showPagination` and `showToolbar` override its existing defaults independently. Use a stable `selectID` for selection across server pages. Keep `asyncPages` for existing batch-loaded tables; do not combine it with controlled server modes.
+
+See the [controlled server-side guide](https://skulldorom.github.io/MUI-universal-table/docs/controlled-server) for optional controlled search/sort state and an abortable request example.
+
 ## Header Configuration
 
 Each header object can have the following properties:
@@ -104,7 +130,7 @@ Each header object can have the following properties:
 | `searchable` | `bool`    | Whether this column is searchable                                                                                                                                                       |
 | `numeric`    | `bool`    | Right-align column for numeric data                                                                                                                                                     |
 | `date`       | `bool`    | Format as date/time                                                                                                                                                                     |
-| `sortable`   | `bool`    | In async mode, marks this column as server-sortable — clicking the header calls `setLoading` with a payload instead of sorting client-side. Has no effect when `asyncPages` is not set. |
+| `sortable`   | `bool`    | Enables server sorting for the column. Controlled mode calls `onSortChange`; legacy async mode calls `setLoading`. |
 | `component`  | `func`    | Custom render function `(rowData) => ReactElement`                                                                                                                                      |
 | `cellProps`  | `object`  | Additional props for table cells                                                                                                                                                        |
 | `subRow`     | `bool`    | Column contains expandable sub-table data                                                                                                                                               |

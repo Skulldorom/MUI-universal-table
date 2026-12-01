@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import Paper from "@mui/material/Paper";
+import { Paper } from "@mui/material";
 import LazyLoadingIndicator from "./components/LazyLoadingIndicator";
 import useSearchableRows from "./hooks/useSearchableRows";
 import useSelectableRows from "./hooks/useSelectableRows";
@@ -29,25 +29,74 @@ export default function UniversalTable({
   pageSizeOptions,
   persistSearch,
   asyncPages,
+  paginationMode = "client",
+  page,
+  pageSize,
+  rowCount,
+  onPaginationChange,
+  showPagination = !subTable,
+  showToolbar = !subTable,
+  sortingMode = paginationMode,
+  sortModel,
+  onSortChange,
+  filterMode = paginationMode,
+  searchTerm: controlledSearchTerm,
+  onSearchChange,
 }) {
+  const serverPagination = paginationMode === "server";
+  const serverSorting = sortingMode === "server";
+  const serverFiltering = filterMode === "server";
+  const canSearch = !serverFiltering || typeof onSearchChange === "function";
+  const canSortOnServer = serverSorting && typeof onSortChange === "function";
+  const canReload = typeof onReload === "function" || typeof setLoading === "function";
+  const async = typeof asyncPages === "number" && asyncPages > 0;
+
+  if (async && (serverPagination || serverSorting || serverFiltering)) {
+    throw new Error("UniversalTable: asyncPages cannot be combined with server modes.");
+  }
+  if (
+    serverPagination &&
+    (!Number.isSafeInteger(page) || page < 0 ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger(rowCount) || rowCount < 0 ||
+      typeof onPaginationChange !== "function")
+  ) {
+    throw new Error(
+      "UniversalTable: server pagination requires a nonnegative page and rowCount, a positive pageSize, and onPaginationChange.",
+    );
+  }
+  if (serverPagination && selectRows && !selectID) {
+    throw new Error("UniversalTable: server pagination requires selectID when selecting rows.");
+  }
+
   const debounceRef = React.useRef(null);
   const hasLoadedInitialAsyncPageRef = React.useRef(false);
-
-  const async = typeof asyncPages === "number" && asyncPages > 0;
 
   const head = headers || [];
   const { rows, searchTerm, setSearchTerm } = useSearchableRows(
     data,
     head,
-    async,
+    async || serverFiltering,
+    serverFiltering ? controlledSearchTerm : undefined,
   );
-  const [order, setOrder] = React.useState("asc");
-  const [orderBy, setOrderBy] = React.useState("");
+  const [localOrder, setLocalOrder] = React.useState("asc");
+  const [localOrderBy, setLocalOrderBy] = React.useState("");
+  const order = (serverSorting && sortModel?.direction) || localOrder;
+  const orderBy = serverSorting && sortModel ? sortModel.column : localOrderBy;
+  const handleServerSort = (column) => {
+    const direction = orderBy === column && order === "asc" ? "desc" : "asc";
+    if (!sortModel) {
+      setLocalOrder(direction);
+      setLocalOrderBy(column);
+    }
+    onSortChange?.({ column, direction });
+  };
   const { selected, clearSelection, handleSelectAllClick, handleClick } =
     useSelectableRows({
       rows,
       selectRows,
       selectID,
+      pageScoped: serverPagination,
     });
 
   const handleSearchChange = React.useCallback(
@@ -74,7 +123,11 @@ export default function UniversalTable({
   );
 
   const handleSearch = (searchValue) => {
-    if (async) {
+    if (serverFiltering) {
+      clearSelection();
+      if (controlledSearchTerm === undefined) setSearchTerm(searchValue);
+      onSearchChange?.(searchValue);
+    } else if (async) {
       setSearchTerm(searchValue);
       clearTimeout(debounceRef.current);
 
@@ -136,21 +189,17 @@ export default function UniversalTable({
         }}
       >
         <TableSelectionBanner
-          selected={selected}
+          selected={serverPagination && !selectRows ? [] : selected}
           onSelection={handleSelection}
           selectIcon={selectIcon}
         />
         <TableTitle name={name} subTable={subTable} />
-        {!subTable && (
+        {showToolbar && (canSearch || canReload) && (
           <TableToolbarContent
-            onReload={
-              typeof onReload === "function" || typeof setLoading === "function"
-                ? handleReload
-                : undefined
-            }
+            onReload={canReload ? handleReload : undefined}
             reloadBtnLoading={reloadBtnLoading}
             searchTerm={searchTerm}
-            onSearchChange={handleSearch}
+            onSearchChange={canSearch ? handleSearch : undefined}
             name={name}
             persistSearch={persistSearch}
           />
@@ -160,7 +209,12 @@ export default function UniversalTable({
           rows={rows}
           resetFlag={searchTerm}
           searchTerm={searchTerm}
-          subTable={subTable}
+          showPagination={showPagination}
+          serverPagination={
+            serverPagination ? { page, pageSize, rowCount, onPaginationChange } : undefined
+          }
+          serverSorting={serverSorting}
+          onServerSort={canSortOnServer ? handleServerSort : undefined}
           hideBadge={hideBadge}
           loading={loading}
           selectRows={selectRows}
@@ -173,8 +227,8 @@ export default function UniversalTable({
           setLoading={setLoading}
           order={order}
           orderBy={orderBy}
-          setOrder={setOrder}
-          setOrderBy={setOrderBy}
+          setOrder={setLocalOrder}
+          setOrderBy={setLocalOrderBy}
           asyncPages={asyncPages}
           async={async}
         />
@@ -206,4 +260,22 @@ UniversalTable.propTypes = {
   /** Persist search term to sessionStorage (requires name prop). Default: false */
   persistSearch: PropTypes.bool,
   asyncPages: PropTypes.number,
+  paginationMode: PropTypes.oneOf(["client", "server"]),
+  page: PropTypes.number,
+  pageSize: PropTypes.number,
+  rowCount: PropTypes.number,
+  onPaginationChange: PropTypes.func,
+  showPagination: PropTypes.bool,
+  showToolbar: PropTypes.bool,
+  sortingMode: PropTypes.oneOf(["client", "server"]),
+  sortModel: PropTypes.shape({
+    column: PropTypes.string.isRequired,
+    direction: PropTypes.oneOf(["asc", "desc"]).isRequired,
+  }),
+  /** Server sort callback. If omitted in server sort mode, headers are noninteractive. */
+  onSortChange: PropTypes.func,
+  filterMode: PropTypes.oneOf(["client", "server"]),
+  searchTerm: PropTypes.string,
+  /** Server search callback. If omitted in server filter mode, built-in search is hidden. */
+  onSearchChange: PropTypes.func,
 };

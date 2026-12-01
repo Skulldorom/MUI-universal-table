@@ -20,11 +20,15 @@ import EnhancedTableHead from "./EnhancedTableHead";
 import DataRow from "./DataRow";
 import TableLoader from "./TableLoader";
 
+const SERVER_PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100];
+
 function EnhancedTable(props) {
   const {
     headers,
     rows,
-    subTable,
+    showPagination,
+    serverPagination,
+    onServerSort,
     selected,
     selectID,
     setLoading,
@@ -37,15 +41,15 @@ function EnhancedTable(props) {
     asyncPages,
   } = props;
   const dense = true;
+  const serverSorting = Boolean(props.serverSorting);
+  const isServerPaginated = Boolean(serverPagination);
   const {
-    page,
-    rowsPerPage,
+    page: clientPage,
+    rowsPerPage: clientRowsPerPage,
     handleSort,
     handleChangePage,
     handleChangeRowsPerPage,
   } = useEnhancedTableState({
-    rows,
-    subTable,
     pageSizeOptions: props.pageSizeOptions,
     resetFlag: props.resetFlag,
     apiCall: setLoading,
@@ -57,7 +61,24 @@ function EnhancedTable(props) {
     asyncPages,
   });
 
+  const page = serverPagination?.page ?? (showPagination ? clientPage : 0);
+  const rowsPerPage = serverPagination?.pageSize ?? (showPagination ? clientRowsPerPage : rows.length);
   const effectiveRowsPerPage = rowsPerPage === -1 ? rows.length : rowsPerPage;
+  const count = serverPagination ? serverPagination.rowCount : rows.length;
+  // MUI requires an in-range display page even if a new count invalidates it.
+  // The parent still owns correcting the query and supplying the matching data.
+  const footerPage = serverPagination
+    ? Math.min(page, Math.max(0, Math.ceil(count / rowsPerPage) - 1))
+    : page;
+  const pageSizeOptions = serverPagination
+    ? (props.pageSizeOptions ?? SERVER_PAGE_SIZE_OPTIONS).filter(
+        (size) => Number.isInteger(size) && size > 0,
+      )
+    : props.pageSizeOptions ?? getPageOptions(rows.length);
+  if (serverPagination && pageSizeOptions.length && !pageSizeOptions.includes(rowsPerPage)) {
+    pageSizeOptions.push(rowsPerPage);
+    pageSizeOptions.sort((a, b) => a - b);
+  }
 
   const emptyRows = Math.max(
     0,
@@ -71,16 +92,16 @@ function EnhancedTable(props) {
   );
 
   const visibleRows = React.useMemo(() => {
-    return stableSort(
-      rows,
-      getComparator(order, orderBy),
-      headers,
-      orderBy,
-    ).slice(
-      page * effectiveRowsPerPage,
-      page * effectiveRowsPerPage + effectiveRowsPerPage,
-    );
-  }, [effectiveRowsPerPage, headers, order, orderBy, page, rows]);
+    const ordered = props.serverSorting
+      ? rows
+      : stableSort(rows, getComparator(order, orderBy), headers, orderBy);
+    if (isServerPaginated) return ordered;
+    return ordered.slice(page * effectiveRowsPerPage, (page + 1) * effectiveRowsPerPage);
+  }, [effectiveRowsPerPage, headers, order, orderBy, page, rows, props.serverSorting, isServerPaginated]);
+
+  const numSelected = serverPagination
+    ? rows.filter((row) => isSelected(row[selectID])).length
+    : selected.length;
 
   return (
     <TableContainer>
@@ -96,10 +117,12 @@ function EnhancedTable(props) {
             <EnhancedTableHead
               order={order}
               orderBy={orderBy}
-              onRequestSort={handleSort}
+              onRequestSort={onServerSort ?? handleSort}
+              serverSorting={serverSorting}
+              canServerSort={Boolean(onServerSort)}
               headings={headers}
               selectRows={props.selectRows}
-              numSelected={selected.length}
+              numSelected={numSelected}
               rowCount={rows.length}
               onSelectAllClick={props.handleSelectAllClick}
               async={async}
@@ -125,7 +148,7 @@ function EnhancedTable(props) {
                   />
                 );
               })}
-              {!subTable && emptyRows > 0 && (
+              {showPagination && !serverPagination && emptyRows > 0 && (
                 <TableRow style={{ height: (dense ? 33 : 53) * emptyRows }}>
                   <TableCell colSpan={headers.length} />
                 </TableRow>
@@ -134,19 +157,21 @@ function EnhancedTable(props) {
           </>
         )}
       </Table>
-      {subTable ? (
+      {!showPagination ? (
         <Box sx={{ mb: 3 }} />
       ) : (
         <TablePagination
-          rowsPerPageOptions={
-            props.pageSizeOptions || getPageOptions(rows.length)
-          }
+          rowsPerPageOptions={pageSizeOptions}
           component="div"
-          count={rows.length}
+          count={count}
           rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={handleChangePage}
-          onRowsPerPageChange={handleChangeRowsPerPage}
+          page={footerPage}
+          onPageChange={serverPagination
+            ? (_, nextPage) => serverPagination.onPaginationChange({ page: nextPage, pageSize: rowsPerPage })
+            : handleChangePage}
+          onRowsPerPageChange={serverPagination
+            ? (event) => serverPagination.onPaginationChange({ page: 0, pageSize: Number(event.target.value) })
+            : handleChangeRowsPerPage}
           sx={{ overflow: "visible" }}
           showFirstButton
           showLastButton
@@ -159,7 +184,15 @@ function EnhancedTable(props) {
 EnhancedTable.propTypes = {
   headers: PropTypes.array.isRequired,
   rows: PropTypes.array.isRequired,
-  subTable: PropTypes.bool,
+  showPagination: PropTypes.bool,
+  serverPagination: PropTypes.shape({
+    page: PropTypes.number.isRequired,
+    pageSize: PropTypes.number.isRequired,
+    rowCount: PropTypes.number.isRequired,
+    onPaginationChange: PropTypes.func.isRequired,
+  }),
+  onServerSort: PropTypes.func,
+  serverSorting: PropTypes.bool,
   hideBadge: PropTypes.bool,
   loading: PropTypes.bool,
   selectRows: PropTypes.bool,

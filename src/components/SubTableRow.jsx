@@ -28,6 +28,8 @@ export function SubRowToggleCell({ header, isOpen, onToggle, rowValues, hideBadg
       <Tooltip title={isOpen ? `Hide ${header.id}` : `Show ${header.id}`}>
         <Box>
           <IconButton
+            aria-label={isOpen ? `Hide ${header.id}` : `Show ${header.id}`}
+            aria-expanded={isOpen}
             onClick={(event) => {
               event.stopPropagation();
               onToggle();
