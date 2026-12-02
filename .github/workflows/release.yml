@@ -17,12 +17,11 @@ on:
           - minor
           - major
           - reconcile
-          - publish # Internal dispatch; accepted only on a verified release tag.
 
 permissions:
   contents: read
 
-# Serialize PR changes and publication. A single pending slot could discard a manual increment.
+# Serialize version PR changes with the publishing job in Tests.
 concurrency:
   group: production-release
   queue: max
@@ -31,20 +30,18 @@ jobs:
   plan:
     if: >-
       github.repository == 'Skulldorom/MUI-universal-table' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      ((github.event_name == 'workflow_dispatch' && inputs.version_part != 'publish') ||
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+        github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
       pull-requests: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
-      sha: ${{ steps.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,7 +55,7 @@ jobs:
         run: node .github/release/release.mjs plan
         env:
           GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEFAULT_BRANCH: main
           RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
           VERSION_PART: ${{ inputs.version_part }}
 
@@ -66,8 +63,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode == 'prepare'
     runs-on: ubuntu-latest
+    environment: release-app
     permissions:
-      actions: read
       contents: read
       pull-requests: read
     steps:
@@ -89,135 +86,7 @@ jobs:
       - run: node .github/release/release.mjs prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEFAULT_BRANCH: main
           RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
           VERSION_PART: ${{ inputs.version_part }}
           RELEASE_APP_TOKEN: ${{ steps.app.outputs.token }}
-
-  enqueue:
-    needs: plan
-    if: needs.plan.outputs.mode == 'enqueue'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: node .github/release/release.mjs enqueue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
-          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
-
-  inspect-tag:
-    if: >-
-      github.repository == 'Skulldorom/MUI-universal-table' &&
-      github.event_name == 'workflow_dispatch' && inputs.version_part == 'publish' &&
-      startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      mode: ${{ steps.inspect.outputs.mode }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - id: inspect
-        run: node .github/release/release.mjs inspect-tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
-
-  pack:
-    needs: inspect-tag
-    if: needs.inspect-tag.outputs.mode == 'pack'
-    runs-on: ubuntu-latest
-    outputs:
-      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm ci
-      # prepack builds the package. Publish these exact bytes without lifecycle scripts.
-      - run: npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
-      - uses: actions/upload-artifact@v7
-        id: artifact
-        with:
-          name: release-package-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/mui-universal-table-*.tgz
-            ${{ runner.temp }}/pack.json
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    needs: [inspect-tag, pack]
-    if: >-
-      !cancelled() && needs.inspect-tag.result == 'success' &&
-      (needs.inspect-tag.outputs.mode == 'finalize' || needs.pack.result == 'success')
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-      pull-requests: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org/
-          package-manager-cache: false
-      - uses: actions/download-artifact@v8
-        if: needs.pack.result == 'success'
-        with:
-          artifact-ids: ${{ needs.pack.outputs.artifact-id }}
-          path: ${{ runner.temp }}
-      - run: node .github/release/release.mjs "$RELEASE_COMMAND"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
-          RELEASE_COMMAND: ${{ needs.inspect-tag.outputs.mode == 'finalize' && 'finalize' || 'publish' }}
-          PACK_RESULT: ${{ runner.temp }}/pack.json
-
-  reconcile-next:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      # Changes may have arrived while the prior release was waiting for publication.
-      - run: >-
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches"
-          -f "ref=$DEFAULT_BRANCH" -f 'inputs[version_part]=reconcile' --silent
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  bootstrap, classify, completeRelease, dispatchPart, exactRevision, increment, isReleasePR, latestPushRun,
-  passed, plan, publishable, requiredJobs, verifyPackage, verifyTag,
+  assertTrustedPublish, bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance, dispatchPart,
+  exactRevision, increment, isReleasePR, plan, publishable, verifyBootstrap, verifyPackage, verifyTag,
 } from './policy.mjs';
 
 const a = 'a'.repeat(40);
@@ -38,6 +38,10 @@ test('release PR identity requires the same-repo branch and configured App', () 
   assert(isReleasePR(pr, identity));
   assert(!isReleasePR({ ...pr, user: { login: 'maintainer' } }, identity));
   assert(!isReleasePR({ ...pr, head: { ...pr.head, repo: { full_name: 'fork/repo' } } }, identity));
+  const deleted = { ...pr, merged_at: '2026-12-02T00:00:00Z', head: { ...pr.head, repo: null, label: 'owner:automation/release' } };
+  assert(isReleasePR(deleted, identity));
+  assert(!isReleasePR({ ...deleted, merged_at: null }, identity));
+  assert(!isReleasePR({ ...deleted, head: { ...deleted.head, label: 'elsewhere:automation/release' } }, identity));
   assert.equal(plan({ previous: { version: '2.2.0', sha: b }, base: b, changes: [] }), null);
 });
 
@@ -62,41 +66,28 @@ test('stale merges do not publish and reconciliation preserves their increment',
   assert.equal(plan({ previous, base: c, changes: [change('version:major')], stale }).version, '3.0.0');
 });
 
-test('rechecks eligibility when main advances between planning and tagging', () => {
+test('a newer main commit does not invalidate a correctly based release or get consumed by it', () => {
   const intent = plan({ previous, base: a, changes: [], manual: 'minor' });
-  const planned = { intent, sha: b, parents: [a], base: b, tag: null };
-  assert(publishable(planned));
-  const refreshed = { ...planned, base: c };
-  assert(!publishable(refreshed));
-  assert(publishable({ ...refreshed, tag: b }));
-  assert(!publishable({ ...refreshed, parents: [c], tag: b }));
+  const merged = { intent, sha: b, parents: [a], onMain: true };
+  assert(publishable(merged));
+  assert(!publishable({ ...merged, onMain: false }));
+  assert(!publishable({ ...merged, parents: [c] }));
+  assert.equal(plan({ previous: { sha: b, version: intent.version }, base: c, changes: [change()] }).version, '2.2.1');
 });
 
-test('an older run or a green PR cannot replace newer exact push CI', () => {
-  const selection = { sha: b, branch: 'main', repository: 'owner/repo', workflowId: 1 };
-  const push = { id: 1, event: 'push', head_sha: b, head_branch: 'main', head_repository: { full_name: 'owner/repo' }, workflow_id: 1 };
-  const newer = { ...push, id: 2, status: 'in_progress' };
-  const runs = [newer, push, { ...push, id: 3, event: 'pull_request' }, { ...push, id: 4, head_sha: c },
-    { ...push, id: 5, head_repository: { full_name: 'fork/repo' } }, { ...push, id: 6, workflow_id: 2 }];
-  assert.equal(latestPushRun(runs, selection), newer);
-  assert(!passed(newer, [], b));
-});
-
-test('both required jobs must pass on the exact SHA and attempt; failed, skipped, missing, or canceled jobs block publication', () => {
-  const run = { head_sha: b, status: 'completed', conclusion: 'success', run_attempt: 1 };
-  const jobs = requiredJobs.map(name => ({ name, head_sha: b, status: 'completed', conclusion: 'success', run_attempt: 1 }));
-  assert(passed(run, jobs, b));
-  for (const conclusion of ['skipped', 'failure', 'cancelled', 'neutral']) {
-    assert(!passed(run, [jobs[0], { ...jobs[1], conclusion }], b));
+test('publish input must be a native main push and the checkout must match the event SHA', () => {
+  const repository = 'Skulldorom/MUI-universal-table';
+  const event = { repository, ref: 'refs/heads/main', event: 'push',
+    workflowRef: `${repository}/.github/workflows/tests.yml@refs/heads/main`, sha: b, checkout: b };
+  assertTrustedPublish(event);
+  for (const override of [{ ref: 'refs/tags/v2.2.0' }, { event: 'workflow_dispatch' }, { event: 'pull_request' },
+    { workflowRef: `${repository}/.github/workflows/release.yml@refs/heads/main` }, { checkout: c }]) {
+    assert.throws(() => assertTrustedPublish({ ...event, ...override }), /exact Tests push/);
   }
-  assert(!passed(run, [jobs[0]], b));
-  assert(!passed(run, jobs, c));
-  assert(!passed({ ...run, run_attempt: 2 }, jobs, b));
-  assert(!passed({ ...run, conclusion: 'failure' }, jobs, b));
 });
 
-test('bootstrap recovers #98 as v2.2.0 even with a patch dispatch and unlabeled merges', () => {
-  const next = plan({ previous: bootstrap, base: b, changes: [change(), change('dependencies')], manual: 'patch', includesPagination: true });
+test('standard label aggregation includes the pending minor from #98', () => {
+  const next = plan({ previous: bootstrap, base: b, changes: [change(), change('version:minor')], manual: 'patch' });
   assert.equal(next.version, '2.2.0');
   assert.equal(plan({ previous: { version: next.version, sha: b }, base: b, changes: [] }), null);
 });
@@ -108,19 +99,33 @@ test('existing npm artifacts must match the tarball, version, commit and release
   const digest = Buffer.alloc(64, 5);
   const integrity = `sha512-${digest.toString('base64')}`;
   const metadata = { name, version, gitHead: b, dist: { integrity } };
-  const attestation = { predicateType: 'https://slsa.dev/provenance/v1',
+  const attestation = { _type: 'https://in-toto.io/Statement/v1', predicateType: 'https://slsa.dev/provenance/v1',
     subject: [{ name: `pkg:npm/${name}@${version}`, digest: { sha512: digest.toString('hex') } }],
     predicate: { buildDefinition: {
-      externalParameters: { workflow: { repository, path: '.github/workflows/release.yml', ref: `refs/tags/v${version}` } },
-      resolvedDependencies: [{ uri: `git+${repository}@refs/tags/v${version}`, digest: { gitCommit: b } }],
+      externalParameters: { workflow: { repository, path: '.github/workflows/tests.yml', ref: 'refs/heads/main' } },
+      internalParameters: { github: { event_name: 'push' } },
+      resolvedDependencies: [{ uri: `git+${repository}@refs/heads/main`, digest: { gitCommit: b } }],
     } } };
   const expected = { metadata, attestation, name, version, integrity, sha: b, repository };
-  verifyPackage(expected);
+  const envelope = { payloadType: 'application/vnd.in-toto+json', payload: Buffer.from(JSON.stringify(attestation)).toString('base64') };
+  const data = { attestations: [{ predicateType: 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1' },
+    { predicateType: attestation.predicateType, bundle: { dsseEnvelope: envelope } }] };
+  verifyPackage({ ...expected, attestation: decodeProvenance(data) });
+  assert.throws(() => decodeProvenance({ attestations: [data.attestations[0]] }), /Expected one/);
+  assert.throws(() => decodeProvenance({ attestations: [data.attestations[1], data.attestations[1]] }), /Expected one/);
   assert.throws(() => verifyPackage({ ...expected, attestation: null }), /does not match/);
   assert.throws(() => verifyPackage({ ...expected, sha: c }), /does not match/);
   assert.throws(() => verifyPackage({ ...expected, version: '2.1.30' }), /does not match/);
   assert.throws(() => verifyPackage({ ...expected, metadata: { ...metadata, dist: {} } }), /does not match/);
   assert.throws(() => verifyPackage({ ...expected, repository: 'https://github.com/other/repo' }), /does not match/);
+});
+
+test('legacy bootstrap requires matching registry name, version, gitHead and integrity', () => {
+  const metadata = { name: 'mui-universal-table', version: bootstrap.version, gitHead: bootstrap.sha, dist: { integrity: bootstrapIntegrity } };
+  verifyBootstrap(metadata);
+  assert.throws(() => verifyBootstrap({ ...metadata, version: '2.2.0' }), /bootstrap baseline/);
+  assert.throws(() => verifyBootstrap({ ...metadata, gitHead: b }), /bootstrap baseline/);
+  assert.throws(() => verifyBootstrap({ ...metadata, dist: { integrity: 'sha512-wrong' } }), /bootstrap baseline/);
 });
 
 function registry({ tag, published = false, released = false, failure } = {}) {

@@ -8,15 +8,13 @@ on:
   push:
     branches:
       - main
-  workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   # A later main push must not cancel the exact post-merge CI for a release.
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pull_request' }}
   cancel-in-progress: true
 
 jobs:
@@ -65,3 +63,95 @@ jobs:
 
       - name: Build packed package in React/Vite consumer
         run: npm run test:consumer
+
+  inspect-release:
+    if: github.repository == 'Skulldorom/MUI-universal-table' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [general-tests, smoke-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.inspect.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: inspect
+        run: node .github/release/release.mjs inspect-push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: main
+          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
+
+  pack-release:
+    needs: inspect-release
+    if: needs.inspect-release.outputs.mode == 'pack'
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+      - uses: actions/upload-artifact@v7
+        id: artifact
+        with:
+          name: release-package-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mui-universal-table-*.tgz
+            ${{ runner.temp }}/pack.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [general-tests, smoke-tests, inspect-release, pack-release]
+    if: >-
+      !cancelled() && github.repository == 'Skulldorom/MUI-universal-table' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.general-tests.result == 'success' && needs.smoke-tests.result == 'success' &&
+      needs.inspect-release.result == 'success' &&
+      (needs.inspect-release.outputs.mode == 'finalize' || needs.pack-release.result == 'success')
+    runs-on: ubuntu-latest
+    environment: npm-release
+    concurrency:
+      group: production-release
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        if: needs.pack-release.result == 'success'
+        with:
+          artifact-ids: ${{ needs.pack-release.outputs.artifact-id }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+      - run: node .github/release/release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.RELEASE_NPM_TOKEN }}
+          DEFAULT_BRANCH: main
+          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
+          PACK_RESULT: ${{ needs.pack-release.result == 'success' && format('{0}/pack.json', runner.temp) || '' }}

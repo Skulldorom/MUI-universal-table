@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  bootstrap, completeRelease, dispatchPart, exactRevision, intentPath, isReleasePR, latestPushRun,
-  pagination, passed, plan, publishable, releaseBranch, shaPattern, validateIntent, verifyPackage, verifyTag,
+  assertTrustedPublish, bootstrap, completeRelease, decodeProvenance, dispatchPart, exactRevision, intentPath,
+  isReleasePR, plan, publishable, releaseBranch, releaseBranchPushArgs, validateIntent, verifyBootstrap, verifyPackage, verifyTag,
 } from './policy.mjs';
 
 const env = process.env;
@@ -16,7 +16,6 @@ const identity = { repository, branch, bot };
 const source = `${env.GITHUB_SERVER_URL}/${repository}`;
 const name = 'mui-universal-table';
 const registry = 'https://registry.npmjs.org';
-const tests = 'actions/workflows/tests.yml';
 const manifestPaths = ['package-lock.json', 'package.json'];
 const releasePaths = [...manifestPaths, intentPath].sort();
 const title = intent => `chore: release v${intent.version}`;
@@ -98,8 +97,7 @@ async function packageExists(release, integrity) {
   const metadata = await npmVersion(version);
   if (!metadata) return false;
   const data = await get(`${registry}/-/npm/v1/attestations/${name}@${version}`);
-  const envelope = data?.attestations?.find(entry => entry.predicateType === 'https://slsa.dev/provenance/v1')?.bundle?.dsseEnvelope;
-  const attestation = envelope && JSON.parse(Buffer.from(envelope.payload, 'base64').toString());
+  const attestation = decodeProvenance(data);
   verifyPackage({ metadata, attestation, name, version, sha, integrity: integrity ?? metadata.dist?.integrity, repository: source });
   return true;
 }
@@ -111,17 +109,19 @@ async function completed(release) {
   assert(verifyTag(remoteRef(`refs/tags/v${release.version}`), release.sha), 'GitHub release has no tag');
   if (release.sha === bootstrap.sha) {
     // Historic workflow attested the pre-bump commit. Pin the known published baseline instead.
-    const metadata = await npmVersion(bootstrap.version);
-    assert(metadata?.gitHead === bootstrap.sha && metadata.dist?.integrity ===
-      'sha512-kIlfWMqAEfrUlyoelrhIG3vkQ5nI4gTGO2YJ1/sbtyssRS2VrfZhJ3xa4n6uAMuHRw7g2iSFB0w6s5Ojoq/LKA==',
-    'Unexpected npm bootstrap baseline');
+    verifyBootstrap(await npmVersion(bootstrap.version));
   } else {
     assert(await packageExists(release), 'GitHub release has no verified npm package');
   }
   return true;
 }
 
+function requireAppBot() {
+  assert(bot && /^[a-z0-9-]+\[bot\]$/.test(bot), 'Set RELEASE_APP_BOT to the installed release App bot login');
+}
+
 async function verifiedMerge(sha, main) {
+  requireAppBot();
   assert(onHistory(sha, main), 'Release revision is not on default-branch history');
   const intent = validateCommit(sha);
   assert((await pulls(sha)).some(pr => isReleasePR(pr, identity) && pr.merged_at && pr.merge_commit_sha === sha),
@@ -129,19 +129,8 @@ async function verifiedMerge(sha, main) {
   return intent;
 }
 
-async function green(sha) {
-  const workflow = await api(tests);
-  assert(workflow?.path === '.github/workflows/tests.yml', 'Missing Tests workflow');
-  const runs = await pages(`${tests}/runs?branch=${encodeURIComponent(branch)}&event=push&head_sha=${sha}`, 'workflow_runs');
-  const run = latestPushRun(runs, { sha, branch, repository, workflowId: workflow.id });
-  if (run?.conclusion !== 'success') return false;
-  // GitHub can reuse successful jobs from a prior attempt when only failed jobs are rerun.
-  // Require both gates in a single attempt so a full rerun is the unambiguous recovery.
-  const jobs = await pages(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
-  return passed(run, jobs, sha);
-}
-
 async function proposal() {
+  requireAppBot();
   const ref = `refs/heads/${branch}`;
   git('fetch', '--no-tags', 'origin', ref);
   const base = git('rev-parse', 'FETCH_HEAD');
@@ -155,15 +144,13 @@ async function proposal() {
     if (await completed(release)) {
       assert(exactRevision(intent, sha, parents(sha)), 'Completed release has a stale base');
       previous = release;
-    } else if (publishable({ intent, sha, parents: parents(sha), base, tag: remoteRef(tagRef(intent.version)) })) {
-      // An unpublished (or already tagged) release blocks further bumps, including while its exact CI is pending.
-      // A tag makes publication resumable after main advances; without one, a stale PR must be reissued.
+    } else if (exactRevision(intent, sha, parents(sha))) {
+      // The Tests push run owns publication. Never consume changes or bump again until it completes.
       if (env.VERSION_PART && env.VERSION_PART !== 'reconcile') {
         const manual = dispatchPart({ part: env.VERSION_PART, anchor: env.GITHUB_SHA, previous: release, base, isAncestor: onHistory });
         assert(!manual, 'A merged release is awaiting publication; reconcile it, then dispatch a new increment');
       }
-      if (await green(sha)) return { mode: 'enqueue', sha };
-      console.log(`Waiting for exact push CI on ${sha}. If failed, canceled, or partially rerun, use Re-run all jobs on that Tests run.`);
+      console.log(`Release ${intent.version} is pending. Retry publication from the Tests push run for ${sha}.`);
       return { mode: 'wait' };
     } else {
       // Non-strict rules can allow a merge while main moves. Reissue instead of publishing it.
@@ -200,8 +187,7 @@ async function proposal() {
     changes.push({ labels: merged.flatMap(pr => pr.labels.map(label => label.name)) });
   }
   const manual = dispatchPart({ part: env.VERSION_PART, anchor: env.GITHUB_SHA, previous, base, isAncestor: onHistory });
-  const intent = plan({ previous, base, changes, pending, stale, manual,
-    includesPagination: previous.sha === bootstrap.sha && onHistory(pagination, base) });
+  const intent = plan({ previous, base, changes, pending, stale, manual });
   if (!intent) return { mode: 'wait' };
   const reuse = oldHead && JSON.stringify(branchIntent) === JSON.stringify(intent);
   if (reuse && open[0]?.title === title(intent) && open[0]?.body === body(intent)) return { mode: 'wait' };
@@ -226,7 +212,6 @@ async function updateBranch({ intent, oldHead, pr, reuse }) {
 
 function writeBranch(intent, oldHead) {
   const baseRef = `refs/heads/${branch}`;
-  const ref = `refs/heads/${releaseBranch}`;
   git('switch', '--detach', intent.base);
   execFileSync('npm', ['version', intent.version, '--no-git-tag-version', '--allow-same-version', '--ignore-scripts'], { stdio: 'inherit' });
   writeFileSync(intentPath, `${JSON.stringify(intent, null, 2)}\n`);
@@ -240,56 +225,40 @@ function writeBranch(intent, oldHead) {
     // Pass credentials only to this git invocation; never persist App credentials in .git/config.
     const basic = Buffer.from(`x-access-token:${env.RELEASE_APP_TOKEN}`).toString('base64');
     console.log(`::add-mask::${basic}`);
-    execFileSync('git', ['push', `--force-with-lease=${ref}:${oldHead ?? ''}`, 'origin', `HEAD:${ref}`], {
+    execFileSync('git', releaseBranchPushArgs(oldHead), {
       stdio: 'inherit', env: { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `http.${env.GITHUB_SERVER_URL}/.extraheader`,
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}` },
     });
   }
 }
 
-async function eligible(sha) {
-  assert(shaPattern.test(sha), 'Invalid release SHA');
-  const main = remoteRef(`refs/heads/${branch}`);
-  if (main !== sha) git('fetch', '--no-tags', 'origin', `refs/heads/${branch}`);
-  const intent = await verifiedMerge(sha, main);
-  assert(exactRevision(intent, sha, parents(sha)), 'Release was merged onto a stale base');
-  assert(await completed(intent.previous), 'Previous release is incomplete');
-  return intent;
-}
-
-async function enqueue(sha) {
-  const intent = await eligible(sha);
-  if (await completed({ sha, version: intent.version })) return;
-  assert(await green(sha), 'Release revision did not pass required Tests jobs');
-  const ref = tagRef(intent.version);
-  if (!verifyTag(remoteRef(ref), sha)) {
-    // Never adopt an orphaned npm version, even if the version number is plausible.
-    assert(!await npmVersion(intent.version), 'npm version exists without a verified tag');
-    assert(publishable({ intent, sha, parents: parents(sha), base: remoteRef(`refs/heads/${branch}`), tag: null }),
-      'Main advanced before tagging; reconcile on main to refresh the release PR');
-    gh(['api', `repos/${repository}/git/refs`, '-f', `ref=${ref}`, '-f', `sha=${sha}`, '--silent']);
-  }
-  assert(verifyTag(remoteRef(ref), sha), 'Release tag disappeared');
-  // GITHUB_TOKEN can explicitly dispatch workflows. Running on the tag binds GitHub OIDC
-  // and npm provenance to the same SHA without overriding GITHUB_SHA or GITHUB_REF.
-  gh(['api', `repos/${repository}/actions/workflows/release.yml/dispatches`, '-f', `ref=v${intent.version}`,
-    '-f', 'inputs[version_part]=publish', '--silent']);
-}
-
-async function tagged() {
+async function inspectPush() {
   const sha = env.GITHUB_SHA;
-  assert(git('rev-parse', 'HEAD') === sha, 'Wrong release checkout');
-  const intent = await eligible(sha);
-  assert(env.GITHUB_REF === tagRef(intent.version) && verifyTag(remoteRef(env.GITHUB_REF), sha), 'Wrong or missing release tag');
+  assertTrustedPublish({ repository, ref: env.GITHUB_REF, event: env.GITHUB_EVENT_NAME,
+    workflowRef: env.GITHUB_WORKFLOW_REF, sha, checkout: git('rev-parse', 'HEAD') });
+  // Skip ordinary pushes without querying the App or registry.
+  if (git('log', '-1', '--format=%H', sha, '--', intentPath) !== sha) return;
+  git('fetch', '--no-tags', 'origin', `refs/heads/${branch}`);
+  const main = git('rev-parse', 'FETCH_HEAD');
+  const intent = await verifiedMerge(sha, main);
+  if (!publishable({ intent, sha, parents: parents(sha), onMain: onHistory(sha, main) })) return;
+  assert(await completed(intent.previous), 'Previous release is incomplete');
   const release = { sha, version: intent.version };
-  const done = await completed(release);
-  if (!done) assert(await green(sha), 'Release revision did not pass required Tests jobs');
-  return { release, done };
+  if (await completed(release)) return;
+  const tagged = verifyTag(remoteRef(tagRef(intent.version)), sha);
+  if (await packageExists(release)) {
+    assert(tagged, 'npm version already exists without a verified release tag');
+    return { release, mode: 'finalize' };
+  }
+  return { release, mode: 'pack' };
 }
 
 async function publish() {
-  const { release, done } = await tagged();
-  if (done) return;
+  const candidate = await inspectPush();
+  if (!candidate) return;
+  const { release, mode } = candidate;
+  if (mode === 'finalize' && !env.PACK_RESULT) return publishPackage(release);
+  assert(env.PACK_RESULT, 'No artifact for this release; rerun the full Tests push workflow');
   const { sha, version } = release;
   const { integrity, filename } = json(env.PACK_RESULT)[0];
   assert(typeof integrity === 'string' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) &&
@@ -309,7 +278,7 @@ async function publishPackage(release, integrity, tarball) {
       assert(!existing || allowedRelease(existing, release.version), 'Unexpected GitHub release metadata');
       return Boolean(existing);
     },
-    createTag: () => assert.fail('Release tag is missing; rerun reconciliation on main'),
+    createTag: () => gh(['api', `repos/${repository}/git/refs`, '-f', `ref=${tagRef(release.version)}`, '-f', `sha=${release.sha}`, '--silent']),
     publish: () => {
       assert(tarball, 'No verified package or tarball; run a full release retry');
       execFileSync('npm', ['publish', tarball, '--provenance', '--access', 'public', '--ignore-scripts', `--registry=${registry}`], { stdio: 'inherit' });
@@ -319,12 +288,10 @@ async function publishPackage(release, integrity, tarball) {
 }
 
 assert(repository && branch && env.GH_TOKEN, 'Missing release environment');
-assert(bot && /^[a-z0-9-]+\[bot\]$/.test(bot), 'Set RELEASE_APP_BOT to the installed release App bot login');
 switch (process.argv[2]) {
   case 'plan': {
     const next = await proposal();
     output('mode', next.mode);
-    if (next.sha) output('sha', next.sha);
     break;
   }
   case 'prepare': {
@@ -333,22 +300,12 @@ switch (process.argv[2]) {
     if (next.mode === 'prepare') await updateBranch(next);
     break;
   }
-  case 'enqueue':
-    await enqueue(env.RELEASE_SHA);
+  case 'inspect-push':
+    output('mode', (await inspectPush())?.mode ?? 'wait');
     break;
-  case 'inspect-tag': {
-    const { release, done } = await tagged();
-    output('mode', done ? 'wait' : await packageExists(release) ? 'finalize' : 'pack');
-    break;
-  }
   case 'publish':
     await publish();
     break;
-  case 'finalize': {
-    const { release, done } = await tagged();
-    if (!done) await publishPackage(release);
-    break;
-  }
   default:
     throw new Error('Unknown release command');
 }
