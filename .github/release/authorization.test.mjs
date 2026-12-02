@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { verifyTests } from './authorization.mjs';
+import { releaseSkipReason, verifyReleaseEnvironment, verifyTests } from './authorization.mjs';
 
 const repository = 'Skulldorom/MUI-universal-table';
 const sha = 'a'.repeat(40);
@@ -38,7 +38,7 @@ test('verifies the triggering Tests attempt; later main movement does not change
 
 test('refuses to attest an upstream checkout using an unrelated native workflow SHA', async () => {
   for (const checkout of [sha, newer]) {
-    await assert.rejects(verifyTests({ ...context, sha: newer, checkout }, {}), /native Release workflow|must match/);
+    await assert.rejects(verifyTests({ ...context, sha: newer, checkout }, {}), /native Release workflow|does not match the tested SHA/);
   }
 });
 
@@ -50,10 +50,36 @@ test('rejects non-main refs, unintended workflows and alternate triggers', async
 });
 
 test('rejects non-push CI, forks, failed or incomplete triggers, and invalid attempt IDs', async () => {
-  for (const override of [{ event: 'pull_request' }, { head_branch: 'topic' }, { status: 'in_progress' },
-    { conclusion: 'failure' }, { head_repository: { full_name: 'fork/repo' } }, { run_attempt: 0 }, { id: '42' }]) {
+  for (const [override, message] of [[{ event: 'pull_request' }, /same-repository Tests push/],
+    [{ head_branch: 'topic' }, /same-repository Tests push/], [{ status: 'in_progress' }, /did not complete successfully/],
+    [{ conclusion: 'failure' }, /did not complete successfully/], [{ head_repository: { full_name: 'fork/repo' } }, /same-repository Tests push/],
+    [{ run_attempt: 0 }, /No completed Tests attempt/], [{ id: '42' }, /No completed Tests attempt/]]) {
     const payload = { ...context.payload, workflow_run: { ...triggered, ...override } };
-    await assert.rejects(verifyTests({ ...context, payload }, {}), /successful Tests main push SHA/);
+    const rejected = { ...context, payload };
+    assert.match(releaseSkipReason(rejected), message);
+    await assert.rejects(verifyTests(rejected, {}), message);
+  }
+});
+
+test('requires an explicit main-only deployment branch rule, not a tag or protected-branches wildcard', async () => {
+  const custom = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
+  const main = { type: 'branch', name: 'main' };
+  const verify = (environment, rules) => verifyReleaseEnvironment(async path => {
+    assert.equal(path, 'environments/npm-release');
+    return environment;
+  }, async (path, key) => {
+    assert.equal(path, 'environments/npm-release/deployment-branch-policies');
+    assert.equal(key, 'branch_policies');
+    return rules;
+  });
+  await verify(custom, [main]);
+  for (const environment of [null, { deployment_branch_policy: null },
+    { deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }]) {
+    await assert.rejects(verify(environment, [main]), /Configure npm-release/);
+  }
+  for (const rules of [[], [{ type: 'tag', name: 'main' }], [{ type: 'branch', name: 'main*' }],
+    [main, { type: 'tag', name: 'v*' }]]) {
+    await assert.rejects(verify(custom, rules), /must allow exactly branch main/);
   }
 });
 

@@ -13,6 +13,7 @@ const repository = 'Skulldorom/MUI-universal-table';
 const older = 'a'.repeat(40);
 const sha = 'b'.repeat(40);
 const newer = 'c'.repeat(40);
+const pagination = '99b9f02ff08ac82d7b9dfa810912ee8f7cb62311';
 const name = 'mui-universal-table';
 const version = '2.2.0';
 const filename = `${name}-${version}.tgz`;
@@ -41,15 +42,23 @@ globalThis.fetch = async url => {
   const { pathname, origin } = new URL(url);
   if (origin === 'https://api.github.com') {
     if (pathname === path + 'branches/main') return Response.json({ name: 'main', protected: true });
+    if (pathname === path + 'environments/npm-release') return Response.json({ deployment_branch_policy:
+      data.unrestricted ? null : { custom_branch_policies: true, protected_branches: false } });
+    if (pathname === path + 'environments/npm-release/deployment-branch-policies')
+      return Response.json({ branch_policies: [{ type: 'branch', name: 'main' }] });
     if (pathname === path + 'actions/workflows/tests.yml') return Response.json({ id: 34, path: run.path });
-    if (pathname === path + 'actions/runs/12/attempts/2') return Response.json(run);
+    if (pathname === path + 'actions/runs/12/attempts/2') return Response.json({ ...run, head_sha: data.testedSha ?? run.head_sha });
     if (pathname === path + 'actions/runs/12/attempts/2/jobs') return Response.json({ jobs:
       ['General tests', 'Smoke tests'].map(name => ({ name, run_id: run.id, run_attempt: 2,
-        head_sha: run.head_sha, status: 'completed', conclusion: data.failedJob === name ? 'failure' : 'success' })) });
+        head_sha: data.testedSha ?? run.head_sha, status: 'completed', conclusion: data.failedJob === name ? 'failure' : 'success' })) });
     if (pathname === path + 'releases') return Response.json(data.releases);
     if (pathname === path + 'releases/42') return Response.json(release);
-    if (pathname.endsWith('/pulls')) return Response.json([{ merged_at: 'now', merge_commit_sha: pathname.split('/').at(-2),
-      base: { ref: 'main' }, labels: [{ name: data.label ?? 'version:minor' }] }]);
+    if (pathname.endsWith('/pulls')) {
+      const commit = pathname.split('/').at(-2);
+      const labels = data.labels[commit] ?? [];
+      return Response.json([{ merged_at: 'now', merge_commit_sha: commit, base: { ref: 'main' },
+        labels: labels.map(name => ({ name })) }]);
+    }
   }
   if (origin === 'https://registry.npmjs.org') {
     if (pathname.endsWith('/dist-tags')) return Response.json({ latest: data.published ? version : '2.1.99' });
@@ -128,36 +137,44 @@ async function setup(t) {
   const file = join(dir, 'state.json');
   const state = () => JSON.parse(readFileSync(file));
   const update = data => writeFileSync(file, JSON.stringify(data));
-  update({ history: [sha, older], releases: [{ tag_name: 'v2.1.99' }], writes: [] });
+  update({ history: [sha, pagination, older], labels: { [sha]: [], [pagination]: ['version:minor'] },
+    releases: [{ tag_name: 'v2.1.99' }], writes: [] });
   const run = (step, env = {}) => {
     const out = join(dir, 'output');
     writeFileSync(out, '');
     const event = join(dir, 'event.json');
     writeFileSync(event, JSON.stringify({ action: 'completed', repository: { full_name: repository }, workflow_run: {
-      id: 12, workflow_id: 34, run_attempt: 2, head_sha: sha, event: 'push', head_branch: 'main',
+      id: 12, workflow_id: 34, run_attempt: 2, head_sha: state().testedSha ?? sha, event: 'push', head_branch: 'main',
       repository: { full_name: repository }, head_repository: { full_name: repository }, status: 'completed', conclusion: 'success',
     } }));
+    const summary = join(dir, 'summary');
+    writeFileSync(summary, '');
     execFileSync(process.execPath, ['--import', join(dir, 'preload.mjs'), releaseScript, step], { stdio: 'pipe', env: {
       ...process.env, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: 'https://github.com', GITHUB_API_URL: 'https://api.github.com',
       GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/release.yml@refs/heads/main`, GITHUB_REF: 'refs/heads/main',
       GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'workflow_run', GITHUB_EVENT_PATH: event,
-      GH_TOKEN: 'fixture', GITHUB_OUTPUT: out, RUNNER_TEMP: dir,
-      RELEASE_VERSION: version, RELEASE_ID: '42', PACK_RESULT: step === 'publish' ? pack : '', AUTO_RELEASE: 'true', STATE: file,
+      GH_TOKEN: 'fixture', GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir,
+      RELEASE_VERSION: version, RELEASE_ID: '42', PACK_RESULT: step === 'publish' ? pack : '', STATE: file,
       PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...env,
     } });
     return readFileSync(out, 'utf8');
   };
-  return { run, state, update, replaceTarball: () => writeFileSync(join(dir, filename), 'corrupt') };
+  return { run, state, update, summary: () => readFileSync(join(dir, 'summary'), 'utf8'),
+    replaceTarball: () => writeFileSync(join(dir, filename), 'corrupt') };
 }
 
-test('publishes only once across failed npm attempts, main advances, and retries', async t => {
-  const { run, state, update } = await setup(t);
+test('reserves the pending pagination minor and publishes only once across retries', async t => {
+  const { run, state, update, summary } = await setup(t);
+  assert.equal(run('check'), 'eligible=true\n');
   assert.match(run('prepare'), /id=42\nversion=2\.2\.0\nmode=pack/);
   assert.throws(() => run('publish', { RELEASE_ID: '43' }), /Release reservation changed/);
   assert.deepEqual(state().writes, ['draft']);
-  update({ ...state(), history: [newer, sha, older], failBeforeAccept: true });
-  assert.throws(() => run('prepare', { GITHUB_SHA: newer }), /must match the successful Tests main push SHA/);
-  assert.throws(() => run('publish', { GITHUB_SHA: newer }), /must match the successful Tests main push SHA/);
+  update({ ...state(), history: [newer, sha, pagination, older], failBeforeAccept: true, testedSha: newer });
+  assert.throws(() => run('prepare', { GITHUB_SHA: newer }), /rerun the matching Release run first/);
+  assert.match(summary(), /Release blocked: Release v2\.2\.0 is reserved for/);
+  update({ ...state(), testedSha: sha });
+  assert.throws(() => run('prepare', { GITHUB_SHA: newer }), /does not match the tested SHA/);
+  assert.throws(() => run('publish', { GITHUB_SHA: newer }), /does not match the tested SHA/);
   update({ ...state(), failedJob: 'Smoke tests' });
   assert.throws(() => run('publish'), /Missing successful Smoke tests/);
   assert.deepEqual(state().writes, ['draft']);
@@ -168,6 +185,7 @@ test('publishes only once across failed npm attempts, main advances, and retries
   update({ ...state(), failBeforeAccept: false, failAfterAccept: true });
   run('publish');
   assert.equal(run('prepare'), '');
+  assert.match(summary(), /No unreleased changes.*v2\.2\.0 already covers it/);
   assert.equal(run('publish'), '');
   assert.deepEqual(state().writes, ['draft', 'tag', 'npm', 'npm', 'release']);
 });
@@ -192,19 +210,40 @@ test('finalizes without a rebuild only after verifying the exact registry bytes'
   assert.deepEqual(state().writes, ['draft', 'release']);
 });
 
-test('requires manual draft or explicit auto authorization and rejects tag/manual workflow refs', async t => {
+test('reports ineligible or stale runs without creating a reservation', async t => {
+  const { run, state, update, summary } = await setup(t);
+  assert.equal(run('check', { GITHUB_SHA: newer }), '');
+  assert.match(summary(), /Release skipped: Release SHA does not match the tested SHA/);
+  assert.equal(run('check', { GITHUB_EVENT_NAME: 'workflow_dispatch' }), '');
+  assert.match(summary(), /Release skipped: Release requires the native Release workflow checkout on main/);
+  assert.throws(() => run('prepare', { GITHUB_REF: 'refs/tags/v2.2.0' }), /native Release workflow checkout on main/);
+  update({ ...state(), history: [newer, sha, pagination, older] });
+  assert.equal(run('prepare'), '');
+  assert.match(summary(), /Release skipped: Main advanced/);
+  assert.deepEqual(state().writes, []);
+});
+
+test('blocks release mutations when npm-release has no branch restriction', async t => {
+  const { run, state, update, summary } = await setup(t);
+  assert.equal(run('check'), 'eligible=true\n');
+  update({ ...state(), unrestricted: true });
+  for (const step of ['prepare', 'publish', 'check']) {
+    assert.throws(() => run(step), /Configure npm-release/);
+    assert.match(summary(), /Release blocked: Configure npm-release/);
+  }
+  assert.deepEqual(state().writes, []);
+});
+
+test('resumes a maintainer draft without recomputing an already published version', async t => {
   const { run, state, update } = await setup(t);
-  assert.equal(run('prepare', { AUTO_RELEASE: '' }), '');
-  assert.throws(() => run('prepare', { GITHUB_EVENT_NAME: 'workflow_dispatch' }), /native Release workflow revision on main/);
-  assert.throws(() => run('prepare', { GITHUB_REF: 'refs/tags/v2.2.0' }), /native Release workflow revision on main/);
   assert.deepEqual(state().writes, []);
   update({ ...state(), releases: [{ id: 42, tag_name: 'v2.2.0', target_commitish: sha, draft: true,
     author: { login: 'maintainer' } }, ...state().releases] });
-  assert.match(run('prepare', { AUTO_RELEASE: '' }), /version=2\.2\.0\nmode=pack/);
-  update({ ...state(), label: 'version:major' });
-  assert.throws(() => run('prepare', { AUTO_RELEASE: '' }), /Manual selection cannot be lower/);
+  assert.match(run('prepare'), /version=2\.2\.0\nmode=pack/);
+  update({ ...state(), labels: { [sha]: ['version:major'] } });
+  assert.throws(() => run('prepare'), /Manual selection cannot be lower/);
   update({ ...state(), tag: sha, published: true });
-  assert.match(run('prepare', { AUTO_RELEASE: '' }), /mode=finalize/);
-  run('publish', { AUTO_RELEASE: '', PACK_RESULT: '' });
+  assert.match(run('prepare'), /mode=finalize/);
+  run('publish', { PACK_RESULT: '' });
   assert.deepEqual(state().writes, ['release']);
 });

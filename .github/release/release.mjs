@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { verifyTests } from './authorization.mjs';
+import { releaseSkipReason, verifyReleaseEnvironment, verifyTests } from './authorization.mjs';
 import {
   bootstrap, bootstrapIntegrity, completeRelease, decodeProvenance, planVersion,
   releaseState, selectRelease, stableVersion, verifyBootstrap, verifyPackage, verifyTag,
@@ -17,6 +17,10 @@ const name = 'mui-universal-table';
 const registry = 'https://registry.npmjs.org';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+function report(message) {
+  console.log(message);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${message}\n`);
+}
 const digest = bytes => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
 const tagRef = version => `refs/tags/v${version}`;
 const npmVersion = version => get(`${registry}/${name}/${version}`);
@@ -80,13 +84,26 @@ async function packageExists(release, expectedIntegrity) {
   return true;
 }
 
-async function state() {
+function context() {
   // npm CLI signs the native GITHUB_SHA, not the checkout or upstream run SHA.
-  // Require all three to match; never substitute an SHA in the publish environment.
-  await verifyTests({ repository, ref: env.GITHUB_REF, event: env.GITHUB_EVENT_NAME,
+  return { repository, ref: env.GITHUB_REF, event: env.GITHUB_EVENT_NAME,
     workflowRef: env.GITHUB_WORKFLOW_REF, sha, checkout: git('rev-parse', 'HEAD'),
-    payload: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),
-  }, { api, pages });
+    payload: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) };
+}
+
+async function check() {
+  const release = context();
+  const reason = releaseSkipReason(release);
+  if (reason) return report(`Release skipped: ${reason}`);
+  await verifyTests(release, { api, pages });
+  await verifyReleaseEnvironment(api, pages);
+  report(`Verified Tests run ${release.payload.workflow_run.id}, attempt ${release.payload.workflow_run.run_attempt}, for ${sha}.`);
+  output('eligible', 'true');
+}
+
+async function state() {
+  await verifyTests(context(), { api, pages });
+  await verifyReleaseEnvironment(api, pages);
   git('fetch', '--no-tags', 'origin', 'refs/heads/main');
   const history = git('rev-list', '--first-parent', 'FETCH_HEAD').split('\n');
   const releases = await pages('releases');
@@ -96,12 +113,17 @@ async function state() {
   const { previous, pending } = releaseState({ releases, tags, history });
   assert(await packageExists(previous), 'Completed GitHub release has no verified npm package');
   const candidate = selectRelease({ previous, pending, history, sha });
+  if (!candidate) {
+    report(`Release skipped: ${history.indexOf(sha) >= history.indexOf(previous.sha)
+      ? `No unreleased changes at ${sha}; v${previous.version} already covers it.`
+      : `Main advanced beyond ${sha}; its newer push must plan the release.`}`);
+  }
   return { previous, pending, candidate, history, tags };
 }
 
 async function prepare() {
   const { previous, pending, candidate, history, tags } = await state();
-  if (!candidate || (!pending && env.AUTO_RELEASE !== 'true')) return;
+  if (!candidate) return;
   let version = pending?.version;
   const reservedPackage = pending && await packageExists(pending);
   if (!pending || (!pending.automatic && !reservedPackage)) {
@@ -121,7 +143,9 @@ async function prepare() {
     const distTags = await get(`${registry}/-/package/${name}/dist-tags`);
     assert(distTags?.latest === previous.version, 'npm latest does not match the completed release baseline');
     // Never reserve a new release for an older push. Existing reservations keep their original source.
-    assert(remoteRefs('refs/heads/main').get('refs/heads/main') === sha, 'Main advanced; the newer push must plan the release');
+    if (remoteRefs('refs/heads/main').get('refs/heads/main') !== sha) {
+      return report(`Release skipped: main advanced while planning ${sha}; its newer push must plan the release.`);
+    }
     assert(!peel(remoteRefs(tagRef(version), `${tagRef(version)}^{}`), tagRef(version)), 'Candidate tag already exists');
     const draft = write('releases', 'POST', { tag_name: tag, target_commitish: sha, draft: true, generate_release_notes: true });
     assert(draft.draft && draft.tag_name === tag && draft.target_commitish === sha, 'Unexpected GitHub draft reservation');
@@ -131,11 +155,13 @@ async function prepare() {
   output('id', releaseId);
   output('version', version);
   output('mode', published ? 'finalize' : 'pack');
+  report(published ? `Packing skipped: npm already has verified ${tag}; finalizing the GitHub draft only.`
+    : `${pending ? 'Resuming' : 'Reserved'} ${tag} for ${sha}; packing and testing the release tarball.`);
 }
 
 async function publish() {
   const { previous, pending, candidate } = await state();
-  if (!candidate) return; // Already completed, or stale with no reservation.
+  if (!candidate) return;
   assert(pending && pending.version === env.RELEASE_VERSION && String(pending.id) === env.RELEASE_ID,
     'Release reservation changed; rerun all Release jobs');
   const { version, id } = pending;
@@ -183,9 +209,16 @@ async function publish() {
   });
 }
 
-assert(repository && env.GH_TOKEN, 'Missing release environment');
-switch (process.argv[2]) {
-  case 'prepare': await prepare(); break;
-  case 'publish': await publish(); break;
-  default: throw new Error('Unknown release command');
+try {
+  assert(repository && env.GH_TOKEN, 'Missing release environment');
+  switch (process.argv[2]) {
+    case 'check': await check(); break;
+    case 'prepare': await prepare(); break;
+    case 'publish': await publish(); break;
+    default: throw new Error('Unknown release command');
+  }
+} catch (error) {
+  // Command errors can contain multiline output; keep the summary to the actionable first line.
+  report(`Release blocked: ${error.message.split('\n')[0]}`);
+  throw error;
 }

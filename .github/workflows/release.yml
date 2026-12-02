@@ -14,14 +14,31 @@ concurrency:
   queue: max
 
 jobs:
+  check-release:
+    name: Check release eligibility
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: check
+        run: node .github/release/release.mjs check
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   prepare-release:
-    # npm attests github.sha, not the upstream run SHA or the checkout ref.
-    if: >-
-      vars.RELEASE_ENABLED == 'true' && github.repository == 'Skulldorom/MUI-universal-table' &&
-      github.ref == 'refs/heads/main' && github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha
+    needs: check-release
+    if: needs.check-release.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:
@@ -46,7 +63,6 @@ jobs:
         run: node .github/release/release.mjs prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTO_RELEASE: ${{ vars.AUTO_RELEASE }}
 
   pack-release:
     needs: prepare-release
@@ -77,11 +93,16 @@ jobs:
             ${{ runner.temp }}/pack.json
           if-no-files-found: error
           retention-days: 7
+      - name: Explain blocked publication
+        if: failure()
+        run: |
+          message='Publication skipped: release tarball preparation did not succeed. Fix the pack failure and rerun all Release jobs for the reserved SHA.'
+          echo "$message" | tee -a "$GITHUB_STEP_SUMMARY"
 
   publish-release:
     needs: [prepare-release, pack-release]
     if: >-
-      !cancelled() && vars.RELEASE_ENABLED == 'true' && needs.prepare-release.result == 'success' &&
+      !cancelled() && needs.prepare-release.result == 'success' &&
       (needs.prepare-release.outputs.mode == 'finalize' || needs.pack-release.result == 'success')
     runs-on: ubuntu-latest
     environment: npm-release
