@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # A later main push must not cancel the exact post-merge CI for a release.
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +39,9 @@ jobs:
 
       - name: Run unit tests
         run: npm run test:unit
+
+      - name: Run release policy tests
+        run: node --test .github/release/*.test.mjs
 
       - name: Run TypeScript consumer tests
         run: npm run test:types
