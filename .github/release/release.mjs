@@ -265,6 +265,8 @@ async function enqueue(sha) {
   if (!verifyTag(remoteRef(ref), sha)) {
     // Never adopt an orphaned npm version, even if the version number is plausible.
     assert(!await npmVersion(intent.version), 'npm version exists without a verified tag');
+    assert(publishable({ intent, sha, parents: parents(sha), base: remoteRef(`refs/heads/${branch}`), tag: null }),
+      'Main advanced before tagging; reconcile on main to refresh the release PR');
     gh(['api', `repos/${repository}/git/refs`, '-f', `ref=${ref}`, '-f', `sha=${sha}`, '--silent']);
   }
   assert(verifyTag(remoteRef(ref), sha), 'Release tag disappeared');

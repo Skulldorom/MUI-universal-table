@@ -62,13 +62,14 @@ test('stale merges do not publish and reconciliation preserves their increment',
   assert.equal(plan({ previous, base: c, changes: [change('version:major')], stale }).version, '3.0.0');
 });
 
-test('a stale release PR cannot be tagged or published unless it was already tagged or main has not moved', () => {
+test('rechecks eligibility when main advances between planning and tagging', () => {
   const intent = plan({ previous, base: a, changes: [], manual: 'minor' });
-  const input = { intent, sha: b, parents: [a], base: c };
-  assert(!publishable({ ...input, tag: null }));
-  assert(publishable({ ...input, tag: b }));
-  assert(publishable({ ...input, base: b, tag: null }));
-  assert(!publishable({ ...input, parents: [c], base: c, tag: null }));
+  const planned = { intent, sha: b, parents: [a], base: b, tag: null };
+  assert(publishable(planned));
+  const refreshed = { ...planned, base: c };
+  assert(!publishable(refreshed));
+  assert(publishable({ ...refreshed, tag: b }));
+  assert(!publishable({ ...refreshed, parents: [c], tag: b }));
 });
 
 test('an older run or a green PR cannot replace newer exact push CI', () => {
