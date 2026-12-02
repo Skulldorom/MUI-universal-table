@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { verifyTests } from './authorization.mjs';
 import {
-  assertTrustedPublish, bootstrap, bootstrapIntegrity, completeRelease, decodeProvenance, planVersion,
+  bootstrap, bootstrapIntegrity, completeRelease, decodeProvenance, planVersion,
   releaseState, selectRelease, stableVersion, verifyBootstrap, verifyPackage, verifyTag,
 } from './policy.mjs';
 
@@ -34,10 +35,11 @@ function api(path) {
   });
 }
 
-async function pages(path) {
+async function pages(path, key) {
   const all = [];
   for (let page = 1; ; page++) {
-    const items = await api(`${path}?per_page=100&page=${page}`);
+    const data = await api(`${path}?per_page=100&page=${page}`);
+    const items = key ? data?.[key] : data;
     assert(Array.isArray(items), `Missing GitHub API resource: ${path}`);
     all.push(...items);
     if (items.length < 100) return all;
@@ -79,8 +81,12 @@ async function packageExists(release, expectedIntegrity) {
 }
 
 async function state() {
-  assertTrustedPublish({ repository, ref: env.GITHUB_REF, event: env.GITHUB_EVENT_NAME,
-    workflowRef: env.GITHUB_WORKFLOW_REF, sha, checkout: git('rev-parse', 'HEAD') });
+  // npm CLI signs the native GITHUB_SHA, not the checkout or upstream run SHA.
+  // Require all three to match; never substitute an SHA in the publish environment.
+  await verifyTests({ repository, ref: env.GITHUB_REF, event: env.GITHUB_EVENT_NAME,
+    workflowRef: env.GITHUB_WORKFLOW_REF, sha, checkout: git('rev-parse', 'HEAD'),
+    payload: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),
+  }, { api, pages });
   git('fetch', '--no-tags', 'origin', 'refs/heads/main');
   const history = git('rev-list', '--first-parent', 'FETCH_HEAD').split('\n');
   const releases = await pages('releases');
@@ -131,7 +137,7 @@ async function publish() {
   const { previous, pending, candidate } = await state();
   if (!candidate) return; // Already completed, or stale with no reservation.
   assert(pending && pending.version === env.RELEASE_VERSION && String(pending.id) === env.RELEASE_ID,
-    'Release reservation changed; rerun all Tests jobs');
+    'Release reservation changed; rerun all Release jobs');
   const { version, id } = pending;
   const filename = `${name}-${version}.tgz`;
   const tarball = resolve(env.RUNNER_TEMP, filename);
@@ -145,12 +151,12 @@ async function publish() {
   const checkDraft = async () => {
     const draft = await api(`releases/${id}`);
     assert(draft?.draft && !draft.prerelease && draft.tag_name === pending.tag && draft.target_commitish === sha,
-      'Release reservation changed; rerun all Tests jobs');
+      'Release reservation changed; rerun all Release jobs');
   };
   const checkTag = () => verifyTag(peel(remoteRefs(tagRef(version), `${tagRef(version)}^{}`), tagRef(version)), sha);
   const checkPackage = () => packageExists(pending, integrity);
   await checkDraft();
-  assert(integrity || await checkPackage(), 'No verified npm package or tested artifact; rerun all Tests jobs');
+  assert(integrity || await checkPackage(), 'No verified npm package or tested artifact; rerun all Release jobs');
   await completeRelease({
     checkTag, checkPackage,
     createTag: () => write('git/refs', 'POST', { ref: tagRef(version), sha }),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  assertTrustedPublish, bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance,
+  bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance,
   increment, planVersion, releaseState, selectRelease, verifyBootstrap, verifyPackage, verifyTag,
 } from './policy.mjs';
 
@@ -68,7 +68,7 @@ test('a new reservation must use current main; an existing reservation keeps its
     const reserved = state([legacy, automaticDraft], tags);
     assert.equal(reserved.previous.version, '2.1.29');
     assert.deepEqual(selectRelease({ ...reserved, sha: b }), { version: '2.2.0', sha: b, id: 123, tag: 'v2.2.0', automatic: true });
-    assert.throws(() => selectRelease({ ...reserved, sha: c }), /rerun that Tests push first/);
+    assert.throws(() => selectRelease({ ...reserved, sha: c }), /rerun the matching Release run first/);
   }
 });
 
@@ -78,18 +78,6 @@ test('completed source cannot bump twice, but newer commits can release', () => 
   assert.equal(selectRelease({ ...completed, sha: b }), null);
   assert.deepEqual(selectRelease({ ...completed, sha: c }), { sha: c });
   assert.equal(planVersion(completed.previous, [[]]), '2.2.1');
-});
-
-test('publishing requires a native main push and exact checkout', () => {
-  const repository = 'Skulldorom/MUI-universal-table';
-  const event = { repository, ref: 'refs/heads/main', event: 'push',
-    workflowRef: `${repository}/.github/workflows/tests.yml@refs/heads/main`, sha: b, checkout: b };
-  assertTrustedPublish(event);
-  for (const override of [{ repository: 'fork/repo' }, { ref: 'refs/tags/v2.2.0' }, { event: 'workflow_dispatch' },
-    { event: 'pull_request' }, { event: 'workflow_run' }, { checkout: c },
-    { workflowRef: `${repository}/.github/workflows/release.yml@refs/heads/main` }]) {
-    assert.throws(() => assertTrustedPublish({ ...event, ...override }), /exact Tests push/);
-  }
 });
 
 test('existing npm artifacts must match the tarball, version, commit and release workflow provenance', () => {
@@ -102,8 +90,8 @@ test('existing npm artifacts must match the tarball, version, commit and release
   const attestation = { _type: 'https://in-toto.io/Statement/v1', predicateType: 'https://slsa.dev/provenance/v1',
     subject: [{ name: `pkg:npm/${name}@${version}`, digest: { sha512: digest.toString('hex') } }],
     predicate: { buildDefinition: {
-      externalParameters: { workflow: { repository, path: '.github/workflows/tests.yml', ref: 'refs/heads/main' } },
-      internalParameters: { github: { event_name: 'push' } },
+      externalParameters: { workflow: { repository, path: '.github/workflows/release.yml', ref: 'refs/heads/main' } },
+      internalParameters: { github: { event_name: 'workflow_run' } },
       resolvedDependencies: [{ uri: `git+${repository}@refs/heads/main`, digest: { gitCommit: b } }],
     } } };
   const expected = { metadata, attestation, name, version, integrity, sha: b, repository };
@@ -115,6 +103,12 @@ test('existing npm artifacts must match the tarball, version, commit and release
   for (const override of [{ attestation: null }, { sha: c }, { version: '2.1.30' },
     { metadata: { ...metadata, dist: {} } }, { repository: 'https://github.com/other/repo' }]) {
     assert.throws(() => verifyPackage({ ...expected, ...override }), /does not match/);
+  }
+  for (const [path, event] of [['tests.yml', 'workflow_run'], ['release.yml', 'push']]) {
+    const wrong = structuredClone(attestation);
+    wrong.predicate.buildDefinition.externalParameters.workflow.path = `.github/workflows/${path}`;
+    wrong.predicate.buildDefinition.internalParameters.github.event_name = event;
+    assert.throws(() => verifyPackage({ ...expected, attestation: wrong }), /does not match/);
   }
 });
 

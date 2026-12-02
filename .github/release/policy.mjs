@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
+import { publishingEvent, publishingRef, publishingWorkflow } from './authorization.mjs';
 
 export const bootstrap = { version: '2.1.29', sha: 'f1a4989d111cb3af6cfb53f56fd9929d049b3647' };
 export const bootstrapIntegrity = 'sha512-kIlfWMqAEfrUlyoelrhIG3vkQ5nI4gTGO2YJ1/sbtyssRS2VrfZhJ3xa4n6uAMuHRw7g2iSFB0w6s5Ojoq/LKA==';
-export const publishingWorkflow = '.github/workflows/tests.yml';
-export const publishingRef = 'refs/heads/main';
-export const shaPattern = /^[a-f0-9]{40}$/;
 export const integrityPattern = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const parts = ['patch', 'minor', 'major'];
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -62,7 +60,7 @@ export function selectRelease({ previous, pending, history, sha }) {
   assert(position >= 0, 'Push revision is not on main history');
   if (position >= history.indexOf(previous.sha)) return null;
   if (pending) {
-    assert(pending.sha === sha, `Release ${pending.tag} is reserved for ${pending.sha}; rerun that Tests push first`);
+    assert(pending.sha === sha, `Release ${pending.tag} is reserved for ${pending.sha}; rerun the matching Release run first`);
     return pending;
   }
   return position === 0 ? { sha } : null;
@@ -75,12 +73,6 @@ export function planVersion(previous, changes, pending) {
   if (!pending) return minimum;
   assert(compareVersions(pending.version, minimum) >= 0, `Manual selection cannot be lower than v${minimum}`);
   return pending.version;
-}
-
-export function assertTrustedPublish({ repository, ref, event, workflowRef, sha, checkout }) {
-  assert(repository === 'Skulldorom/MUI-universal-table' && ref === publishingRef && event === 'push' &&
-    workflowRef === `${repository}/${publishingWorkflow}@${publishingRef}` && shaPattern.test(sha) && checkout === sha,
-  'Publishing requires the exact Tests push revision on protected main');
 }
 
 export function decodeProvenance(data) {
@@ -114,7 +106,7 @@ export function verifyPackage({ metadata, attestation, name, version, integrity,
     subject[0].digest?.sha512 === Buffer.from(integrity.slice('sha512-'.length), 'base64').toString('hex') &&
     build?.externalParameters?.workflow?.repository === repository &&
     build.externalParameters.workflow.path === publishingWorkflow &&
-    build.externalParameters.workflow.ref === publishingRef && build.internalParameters?.github?.event_name === 'push' &&
+    build.externalParameters.workflow.ref === publishingRef && build.internalParameters?.github?.event_name === publishingEvent &&
     build.resolvedDependencies?.some(dependency => dependency.digest?.gitCommit === sha &&
       dependency.uri === `git+${repository}@${publishingRef}`),
   `Existing npm version ${name}@${version} does not match the release tarball and source provenance`);
