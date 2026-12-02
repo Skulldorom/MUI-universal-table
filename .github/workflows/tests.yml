@@ -64,15 +64,23 @@ jobs:
       - name: Build packed package in React/Vite consumer
         run: npm run test:consumer
 
-  inspect-release:
-    if: github.repository == 'Skulldorom/MUI-universal-table' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+  prepare-release:
+    if: >-
+      vars.RELEASE_ENABLED == 'true' && github.repository == 'Skulldorom/MUI-universal-table' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [general-tests, smoke-tests]
     runs-on: ubuntu-latest
+    environment: npm-release
+    concurrency:
+      group: production-release
+      queue: max
     permissions:
-      contents: read
+      contents: write
       pull-requests: read
     outputs:
-      mode: ${{ steps.inspect.outputs.mode }}
+      mode: ${{ steps.prepare.outputs.mode }}
+      version: ${{ steps.prepare.outputs.version }}
+      id: ${{ steps.prepare.outputs.id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,16 +90,15 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - id: inspect
-        run: node .github/release/release.mjs inspect-push
+      - id: prepare
+        run: node .github/release/release.mjs prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: main
-          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
+          AUTO_RELEASE: ${{ vars.AUTO_RELEASE }}
 
   pack-release:
-    needs: inspect-release
-    if: needs.inspect-release.outputs.mode == 'pack'
+    needs: prepare-release
+    if: needs.prepare-release.outputs.mode == 'pack'
     runs-on: ubuntu-latest
     outputs:
       artifact-id: ${{ steps.artifact.outputs.artifact-id }}
@@ -104,7 +111,10 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci
-      - run: npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+      - name: Pack and test the exact release tarball
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash .github/release/pack.sh
       - uses: actions/upload-artifact@v7
         id: artifact
         with:
@@ -116,13 +126,12 @@ jobs:
           retention-days: 7
 
   publish-release:
-    needs: [general-tests, smoke-tests, inspect-release, pack-release]
+    needs: [prepare-release, pack-release]
     if: >-
       !cancelled() && github.repository == 'Skulldorom/MUI-universal-table' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.general-tests.result == 'success' && needs.smoke-tests.result == 'success' &&
-      needs.inspect-release.result == 'success' &&
-      (needs.inspect-release.outputs.mode == 'finalize' || needs.pack-release.result == 'success')
+      needs.prepare-release.result == 'success' &&
+      (needs.prepare-release.outputs.mode == 'finalize' || needs.pack-release.result == 'success')
     runs-on: ubuntu-latest
     environment: npm-release
     concurrency:
@@ -130,7 +139,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-      pull-requests: read
       id-token: write
     steps:
       - uses: actions/checkout@v7
@@ -140,7 +148,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org/
           package-manager-cache: false
       - uses: actions/download-artifact@v8
         if: needs.pack-release.result == 'success'
@@ -151,7 +158,6 @@ jobs:
       - run: node .github/release/release.mjs publish
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.RELEASE_NPM_TOKEN }}
-          DEFAULT_BRANCH: main
-          RELEASE_APP_BOT: ${{ vars.RELEASE_APP_BOT }}
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          RELEASE_ID: ${{ needs.prepare-release.outputs.id }}
           PACK_RESULT: ${{ needs.pack-release.result == 'success' && format('{0}/pack.json', runner.temp) || '' }}

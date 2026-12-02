@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  assertTrustedPublish, bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance, dispatchPart,
-  exactRevision, increment, isReleasePR, plan, publishable, verifyBootstrap, verifyPackage, verifyTag,
+  assertTrustedPublish, bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance,
+  increment, planVersion, releaseState, selectRelease, verifyBootstrap, verifyPackage, verifyTag,
 } from './policy.mjs';
 
-const a = 'a'.repeat(40);
+const a = bootstrap.sha;
 const b = 'b'.repeat(40);
 const c = 'c'.repeat(40);
-const previous = { sha: a, version: '2.1.29' };
-const change = (...labels) => ({ labels });
+const history = [c, b, a];
+const legacy = { tag_name: 'v2.1.29', target_commitish: 'main' };
+const draft = { id: 123, tag_name: 'v2.2.0', target_commitish: b, draft: true };
+
+function state(releases = [legacy], tags = [['v2.1.29', a]]) {
+  return { ...releaseState({ releases, tags: new Map(tags), history }), history };
+}
 
 for (const [labels, part, version] of [
   [[], 'patch', '2.1.30'],
@@ -19,77 +24,72 @@ for (const [labels, part, version] of [
 ]) {
   test(`classifies ${labels.join(', ') || 'no labels'} as ${part}`, () => {
     assert.equal(classify(labels), part);
-    assert.equal(increment(previous.version, part), version);
+    assert.equal(increment(bootstrap.version, part), version);
   });
 }
 
-test('uses one version per release train and preserves the highest increment as main advances', () => {
-  const minor = plan({ previous, base: b, changes: [change('version:minor')] });
-  const major = plan({ previous, base: c, changes: [change('version:minor'), change('version:major')], pending: minor });
-  const later = plan({ previous, base: 'd'.repeat(40), changes: [change()], pending: major });
-  assert.equal(minor.version, '2.2.0');
-  assert.equal(major.version, '3.0.0');
-  assert.deepEqual(later, { ...major, base: 'd'.repeat(40) });
+test('aggregates the unreleased range, including the pending minor from #98', () => {
+  assert.equal(planVersion(bootstrap, [[], ['dependencies'], ['version:minor']]), '2.2.0');
+  assert.equal(planVersion(bootstrap, [['version:minor'], [], ['version:major']]), '3.0.0');
+  assert.throws(() => planVersion(bootstrap, []), /No unreleased changes/);
 });
 
-test('release PR identity requires the same-repo branch and configured App', () => {
-  const identity = { bot: 'releases[bot]', branch: 'main', repository: 'owner/repo' };
-  const pr = { user: { login: identity.bot }, head: { ref: 'automation/release', repo: { full_name: identity.repository } }, base: { ref: 'main' } };
-  assert(isReleasePR(pr, identity));
-  assert(!isReleasePR({ ...pr, user: { login: 'maintainer' } }, identity));
-  assert(!isReleasePR({ ...pr, head: { ...pr.head, repo: { full_name: 'fork/repo' } } }, identity));
-  const deleted = { ...pr, merged_at: '2026-12-02T00:00:00Z', head: { ...pr.head, repo: null, label: 'owner:automation/release' } };
-  assert(isReleasePR(deleted, identity));
-  assert(!isReleasePR({ ...deleted, merged_at: null }, identity));
-  assert(!isReleasePR({ ...deleted, head: { ...deleted.head, label: 'elsewhere:automation/release' } }, identity));
-  assert.equal(plan({ previous: { version: '2.2.0', sha: b }, base: b, changes: [] }), null);
+test('manual selection may raise, but not lower, the release increment', () => {
+  assert.equal(planVersion(bootstrap, [[]], { version: '2.2.0' }), '2.2.0');
+  assert.throws(() => planVersion(bootstrap, [['version:major']], { version: '2.2.0' }), /cannot be lower than v3.0.0/);
 });
 
-test('manual dispatch can create a release without changes and cannot downgrade or repeat an already-consumed request', () => {
-  const isAncestor = (x, y) => [a, b, c].indexOf(x) <= [a, b, c].indexOf(y);
-  const input = { anchor: b, previous, base: c, isAncestor };
-  const manual = dispatchPart({ ...input, part: 'minor' });
-  const pending = plan({ previous, base: b, changes: [], manual });
-  assert.equal(pending.version, '2.2.0');
-  assert.equal(plan({ previous, base: c, changes: [change()], pending, manual: 'patch' }).version, '2.2.0');
-  assert.equal(dispatchPart({ ...input, part: 'reconcile' }), undefined);
-  assert.equal(dispatchPart({ ...input, part: 'minor', previous: { sha: c, version: '2.2.0' } }), undefined);
-  assert.equal(dispatchPart({ ...input, part: 'major', anchor: c, previous: { sha: c, version: '2.2.0' } }), 'major');
+test('highest published stable release, not insertion order or drafts, is the baseline', () => {
+  const latest = { tag_name: 'v2.1.100' };
+  const prerelease = { tag_name: 'v8.0.0-rc.0', prerelease: true };
+  const tags = [['v2.1.29', a], ['v2.1.100', b], ['v2.1.99', a]];
+  const result = state([latest, prerelease, { tag_name: 'v2.1.99' }, legacy], tags);
+  assert.deepEqual(result.previous, { version: '2.1.100', sha: b });
+  assert.throws(() => state([legacy, latest]), /tag is missing or not on main/);
+  assert.throws(() => state([legacy], [['v2.1.29', b]]), /baseline tag moved/);
 });
 
-test('stale merges do not publish and reconciliation preserves their increment', () => {
-  const stale = plan({ previous, base: a, changes: [], manual: 'minor' });
-  assert(exactRevision(stale, b, [a]));
-  assert(!exactRevision(stale, c, [b]));
-  assert(!exactRevision(stale, c, [a, b]));
-  assert.equal(plan({ previous, base: c, changes: [change()], stale }).version, '2.2.0');
-  assert.equal(plan({ previous, base: c, changes: [change('version:major')], stale }).version, '3.0.0');
+test('rejects multiple drafts, non-SHA/off-main targets, skipped versions, and unexpected tags', () => {
+  assert.throws(() => state([legacy, draft, { ...draft, tag_name: 'v3.0.0' }]), /Multiple pending/);
+  for (const target_commitish of ['main', a, 'd'.repeat(40)]) {
+    assert.throws(() => state([legacy, { ...draft, target_commitish }]), /Draft must target/);
+  }
+  assert.throws(() => state([legacy, { ...draft, tag_name: 'v2.2.1' }]), /single semantic increment/);
+  assert.throws(() => state([legacy, draft], [['v2.1.29', a], ['v2.2.0', c]]), /Unexpected pending tag/);
+  assert.throws(() => state([legacy], [['v2.1.29', a], ['v2.2.0', b]]), /Unexpected pending tag/);
 });
 
-test('a newer main commit does not invalidate a correctly based release or get consumed by it', () => {
-  const intent = plan({ previous, base: a, changes: [], manual: 'minor' });
-  const merged = { intent, sha: b, parents: [a], onMain: true };
-  assert(publishable(merged));
-  assert(!publishable({ ...merged, onMain: false }));
-  assert(!publishable({ ...merged, parents: [c] }));
-  assert.equal(plan({ previous: { sha: b, version: intent.version }, base: c, changes: [change()] }).version, '2.2.1');
+test('a new reservation must use current main; an existing reservation keeps its tested source', () => {
+  assert.equal(selectRelease({ ...state(), sha: b }), null);
+  assert.throws(() => selectRelease({ ...state(), sha: 'd'.repeat(40) }), /not on main/);
+  assert.deepEqual(selectRelease({ ...state(), sha: c }), { sha: c });
+  const automaticDraft = { ...draft, author: { login: 'github-actions[bot]' } };
+  for (const tags of [[['v2.1.29', a]], [['v2.1.29', a], ['v2.2.0', b]]]) {
+    const reserved = state([legacy, automaticDraft], tags);
+    assert.equal(reserved.previous.version, '2.1.29');
+    assert.deepEqual(selectRelease({ ...reserved, sha: b }), { version: '2.2.0', sha: b, id: 123, tag: 'v2.2.0', automatic: true });
+    assert.throws(() => selectRelease({ ...reserved, sha: c }), /rerun that Tests push first/);
+  }
 });
 
-test('publish input must be a native main push and the checkout must match the event SHA', () => {
+test('completed source cannot bump twice, but newer commits can release', () => {
+  const completed = state([legacy, { ...draft, draft: false }], [['v2.1.29', a], ['v2.2.0', b]]);
+  assert.equal(selectRelease({ ...completed, sha: a }), null);
+  assert.equal(selectRelease({ ...completed, sha: b }), null);
+  assert.deepEqual(selectRelease({ ...completed, sha: c }), { sha: c });
+  assert.equal(planVersion(completed.previous, [[]]), '2.2.1');
+});
+
+test('publishing requires a native main push and exact checkout', () => {
   const repository = 'Skulldorom/MUI-universal-table';
   const event = { repository, ref: 'refs/heads/main', event: 'push',
     workflowRef: `${repository}/.github/workflows/tests.yml@refs/heads/main`, sha: b, checkout: b };
   assertTrustedPublish(event);
-  for (const override of [{ ref: 'refs/tags/v2.2.0' }, { event: 'workflow_dispatch' }, { event: 'pull_request' },
-    { workflowRef: `${repository}/.github/workflows/release.yml@refs/heads/main` }, { checkout: c }]) {
+  for (const override of [{ repository: 'fork/repo' }, { ref: 'refs/tags/v2.2.0' }, { event: 'workflow_dispatch' },
+    { event: 'pull_request' }, { event: 'workflow_run' }, { checkout: c },
+    { workflowRef: `${repository}/.github/workflows/release.yml@refs/heads/main` }]) {
     assert.throws(() => assertTrustedPublish({ ...event, ...override }), /exact Tests push/);
   }
-});
-
-test('standard label aggregation includes the pending minor from #98', () => {
-  const next = plan({ previous: bootstrap, base: b, changes: [change(), change('version:minor')], manual: 'patch' });
-  assert.equal(next.version, '2.2.0');
-  assert.equal(plan({ previous: { version: next.version, sha: b }, base: b, changes: [] }), null);
 });
 
 test('existing npm artifacts must match the tarball, version, commit and release workflow provenance', () => {
@@ -108,74 +108,63 @@ test('existing npm artifacts must match the tarball, version, commit and release
     } } };
   const expected = { metadata, attestation, name, version, integrity, sha: b, repository };
   const envelope = { payloadType: 'application/vnd.in-toto+json', payload: Buffer.from(JSON.stringify(attestation)).toString('base64') };
-  const data = { attestations: [{ predicateType: 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1' },
-    { predicateType: attestation.predicateType, bundle: { dsseEnvelope: envelope } }] };
-  verifyPackage({ ...expected, attestation: decodeProvenance(data) });
-  assert.throws(() => decodeProvenance({ attestations: [data.attestations[0]] }), /Expected one/);
-  assert.throws(() => decodeProvenance({ attestations: [data.attestations[1], data.attestations[1]] }), /Expected one/);
-  assert.throws(() => verifyPackage({ ...expected, attestation: null }), /does not match/);
-  assert.throws(() => verifyPackage({ ...expected, sha: c }), /does not match/);
-  assert.throws(() => verifyPackage({ ...expected, version: '2.1.30' }), /does not match/);
-  assert.throws(() => verifyPackage({ ...expected, metadata: { ...metadata, dist: {} } }), /does not match/);
-  assert.throws(() => verifyPackage({ ...expected, repository: 'https://github.com/other/repo' }), /does not match/);
+  const entry = { predicateType: attestation.predicateType, bundle: { dsseEnvelope: envelope } };
+  verifyPackage({ ...expected, attestation: decodeProvenance({ attestations: [entry] }) });
+  assert.throws(() => decodeProvenance({ attestations: [] }), /Expected one/);
+  assert.throws(() => decodeProvenance({ attestations: [entry, entry] }), /Expected one/);
+  for (const override of [{ attestation: null }, { sha: c }, { version: '2.1.30' },
+    { metadata: { ...metadata, dist: {} } }, { repository: 'https://github.com/other/repo' }]) {
+    assert.throws(() => verifyPackage({ ...expected, ...override }), /does not match/);
+  }
 });
 
-test('legacy bootstrap requires matching registry name, version, gitHead and integrity', () => {
-  const metadata = { name: 'mui-universal-table', version: bootstrap.version, gitHead: bootstrap.sha, dist: { integrity: bootstrapIntegrity } };
+test('legacy baseline requires matching registry name, version, gitHead and integrity', () => {
+  const metadata = { name: 'mui-universal-table', version: bootstrap.version, gitHead: a, dist: { integrity: bootstrapIntegrity } };
   verifyBootstrap(metadata);
-  assert.throws(() => verifyBootstrap({ ...metadata, version: '2.2.0' }), /bootstrap baseline/);
-  assert.throws(() => verifyBootstrap({ ...metadata, gitHead: b }), /bootstrap baseline/);
-  assert.throws(() => verifyBootstrap({ ...metadata, dist: { integrity: 'sha512-wrong' } }), /bootstrap baseline/);
+  for (const override of [{ version: '2.2.0' }, { gitHead: b }, { dist: { integrity: 'sha512-wrong' } }]) {
+    assert.throws(() => verifyBootstrap({ ...metadata, ...override }), /bootstrap baseline/);
+  }
 });
 
-function registry({ tag, published = false, released = false, failure } = {}) {
+function registry({ tag, published = false, failure } = {}) {
   const writes = [];
   const io = {
     checkTag: () => verifyTag(tag, b),
     checkPackage: () => published,
-    checkRelease: () => released,
     createTag: () => { writes.push('tag'); tag = b; },
     publish: () => {
       writes.push('npm');
       if (failure !== 'before') published = true;
       if (failure) throw new Error('publish network error');
     },
-    createRelease: () => { writes.push('release'); released = true; },
+    publishDraft: () => writes.push('release'),
   };
   return { io, writes, recover: () => { failure = undefined; } };
 }
 
-test('tag collision and unverified existing npm version are rejected before writes', async () => {
+test('tag collision and npm version without a reservation tag are rejected before writes', async () => {
   const wrongTag = registry({ tag: c });
   await assert.rejects(completeRelease(wrongTag.io), /Tag points to/);
   assert.deepEqual(wrongTag.writes, []);
-  const wrongPackage = registry();
-  wrongPackage.io.checkPackage = () => { throw new Error('npm integrity mismatch'); };
-  await assert.rejects(completeRelease(wrongPackage.io), /integrity mismatch/);
+  const wrongPackage = registry({ published: true });
+  await assert.rejects(completeRelease(wrongPackage.io), /without its verified tag/);
   assert.deepEqual(wrongPackage.writes, []);
 });
 
-test('failed publish leaves only the correct tag, retry fills in npm and release; later retries do nothing', async () => {
+test('failed publish leaves the correct tag; retry reuses it and finishes the draft', async () => {
   const { io, writes, recover } = registry({ failure: 'before' });
   await assert.rejects(completeRelease(io), /publish network error/);
   assert.deepEqual(writes, ['tag', 'npm']);
   recover();
   await completeRelease(io);
-  await completeRelease(io);
   assert.deepEqual(writes, ['tag', 'npm', 'npm', 'release']);
 });
 
-test('already-published npm version and ambiguously successful publish both recover', async () => {
+test('recovers an already published version and a transport failure after npm accepted it', async () => {
   const published = registry({ tag: b, published: true });
   await completeRelease(published.io);
   assert.deepEqual(published.writes, ['release']);
   const accepted = registry({ failure: 'after' });
   await completeRelease(accepted.io);
   assert.deepEqual(accepted.writes, ['tag', 'npm', 'release']);
-});
-
-test('an invalid existing GitHub release blocks writes', async () => {
-  const { io, writes } = registry({ tag: b, released: true });
-  await assert.rejects(completeRelease(io), /missing its tag or verified npm package/);
-  assert.deepEqual(writes, []);
 });

@@ -1,65 +1,80 @@
 import assert from 'node:assert/strict';
 
-export const releaseBranch = 'automation/release';
-export const intentPath = '.github/release/intent.json';
 export const bootstrap = { version: '2.1.29', sha: 'f1a4989d111cb3af6cfb53f56fd9929d049b3647' };
 export const bootstrapIntegrity = 'sha512-kIlfWMqAEfrUlyoelrhIG3vkQ5nI4gTGO2YJ1/sbtyssRS2VrfZhJ3xa4n6uAMuHRw7g2iSFB0w6s5Ojoq/LKA==';
 export const publishingWorkflow = '.github/workflows/tests.yml';
 export const publishingRef = 'refs/heads/main';
-export const parts = ['patch', 'minor', 'major'];
 export const shaPattern = /^[a-f0-9]{40}$/;
+export const integrityPattern = /^sha512-[A-Za-z0-9+/]{86}==$/;
+const parts = ['patch', 'minor', 'major'];
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+export const stableVersion = tag => /^v/.test(tag) && versionPattern.test(tag.slice(1)) ? tag.slice(1) : null;
 
-export function highest(...values) {
-  for (const value of values) assert(value == null || parts.includes(value), 'Invalid version increment');
-  return parts.findLast(part => values.includes(part));
+export function compareVersions(a, b) {
+  const right = b.split('.').map(BigInt);
+  for (const [i, n] of a.split('.').map(BigInt).entries()) {
+    if (n !== right[i]) return n > right[i] ? 1 : -1;
+  }
+  return 0;
 }
 
-export function classify(labels = []) {
-  return highest('patch', ...parts.filter(part => part !== 'patch' && labels.includes(`version:${part}`)));
+export function classify(labels) {
+  return parts.findLast(part => labels.includes(`version:${part}`)) ?? 'patch';
 }
 
 export function increment(version, part) {
   assert(versionPattern.test(version) && parts.includes(part), 'Invalid release version or increment');
-  const numbers = version.split('.').map(BigInt);
   const index = 2 - parts.indexOf(part);
-  return numbers.map((n, i) => i < index ? n : i === index ? n + 1n : 0n).join('.');
+  return version.split('.').map((value, i) => i < index ? value : i === index ? BigInt(value) + 1n : 0n).join('.');
 }
 
-export function validateIntent(intent) {
-  assert(shaPattern.test(intent.base) && shaPattern.test(intent.previous?.sha), 'Invalid release base');
-  assert(intent.version === increment(intent.previous.version, intent.part), 'Invalid intent version');
-  assert(highest(intent.part, intent.manual) === intent.part, 'Invalid manual increment');
-  return intent;
+export function releaseState({ releases, tags, history }) {
+  const stable = releases.flatMap(release => {
+    const version = stableVersion(release.tag_name);
+    return version && !release.prerelease ? [{ ...release, version }] : [];
+  });
+  const latest = stable.filter(release => !release.draft).sort((a, b) => compareVersions(b.version, a.version))[0];
+  assert(latest && compareVersions(latest.version, bootstrap.version) >= 0, 'Missing completed release baseline');
+  const sha = tags.get(latest.tag_name);
+  assert(history.includes(sha), 'Latest stable release tag is missing or not on main history');
+  assert(latest.version !== bootstrap.version || sha === bootstrap.sha, 'Legacy baseline tag moved');
+  const previous = { version: latest.version, sha };
+  const drafts = stable.filter(release => release.draft && compareVersions(release.version, latest.version) > 0);
+  assert(drafts.length <= 1, 'Multiple pending release drafts above the completed baseline');
+  const draft = drafts[0];
+  if (draft) {
+    assert(history.indexOf(draft.target_commitish) >= 0 && history.indexOf(draft.target_commitish) < history.indexOf(sha),
+      'Draft must target a full commit SHA after the baseline on main history');
+    assert(parts.some(part => increment(previous.version, part) === draft.version), 'Draft is not a single semantic increment');
+  }
+  for (const [tag, target] of tags) {
+    const version = stableVersion(tag);
+    if (version && compareVersions(version, latest.version) > 0) {
+      assert(tag === draft?.tag_name && target === draft.target_commitish, `Unexpected pending tag ${tag}`);
+    }
+  }
+  return { previous, pending: draft && { version: draft.version, sha: draft.target_commitish, id: draft.id,
+    tag: draft.tag_name, automatic: draft.author?.login === 'github-actions[bot]' } };
 }
 
-export function plan({ previous, base, changes, pending, stale, manual }) {
-  const manualPart = highest(pending?.manual, stale?.manual, manual);
-  const part = highest(pending?.part, stale?.part, manualPart, ...changes.map(change => classify(change.labels)));
-  return part ? { previous, base, part, version: increment(previous.version, part), manual: manualPart ?? null } : null;
+export function selectRelease({ previous, pending, history, sha }) {
+  const position = history.indexOf(sha);
+  assert(position >= 0, 'Push revision is not on main history');
+  if (position >= history.indexOf(previous.sha)) return null;
+  if (pending) {
+    assert(pending.sha === sha, `Release ${pending.tag} is reserved for ${pending.sha}; rerun that Tests push first`);
+    return pending;
+  }
+  return position === 0 ? { sha } : null;
 }
 
-export function dispatchPart({ part, anchor, previous, base, isAncestor }) {
-  if (!part || part === 'reconcile') return;
-  assert(parts.includes(part) && shaPattern.test(anchor), 'Invalid manual dispatch');
-  // A retry anchored before a completed release cannot request a second bump.
-  if (isAncestor(previous.sha, anchor) && isAncestor(anchor, base)) return part;
-}
-
-export function isReleasePR(pr, { repository, branch, bot }) {
-  return Boolean(bot && pr.user?.login === bot && pr.head?.ref === releaseBranch && pr.base?.ref === branch &&
-    (pr.head?.repo?.full_name === repository ||
-      // A merged PR can outlive its deleted head. GitHub preserves the owner-qualified label.
-      (pr.merged_at && !pr.head?.repo && pr.head?.label === `${repository.split('/')[0]}:${releaseBranch}`)));
-}
-
-export function exactRevision(intent, sha, parents) {
-  return sha !== intent.base && parents[0] === intent.base && parents.length === 1;
-}
-
-export function publishable({ intent, sha, parents, onMain }) {
-  // A later merge does not invalidate CI for an immutable, correctly based release.
-  return onMain && exactRevision(intent, sha, parents);
+export function planVersion(previous, changes, pending) {
+  assert(changes.length > 0, 'No unreleased changes');
+  const part = parts.findLast(candidate => changes.some(labels => classify(labels) === candidate));
+  const minimum = increment(previous.version, part);
+  if (!pending) return minimum;
+  assert(compareVersions(pending.version, minimum) >= 0, `Manual selection cannot be lower than v${minimum}`);
+  return pending.version;
 }
 
 export function assertTrustedPublish({ repository, ref, event, workflowRef, sha, checkout }) {
@@ -82,11 +97,6 @@ export function verifyBootstrap(metadata) {
     metadata.gitHead === bootstrap.sha && metadata.dist?.integrity === bootstrapIntegrity, 'Unexpected npm bootstrap baseline');
 }
 
-export function releaseBranchPushArgs(prior) {
-  const ref = `refs/heads/${releaseBranch}`;
-  return ['push', `--force-with-lease=${ref}:${prior ?? ''}`, 'origin', `HEAD:${ref}`];
-}
-
 export function verifyTag(actual, expected) {
   assert(!actual || actual === expected, `Tag points to ${actual}, expected ${expected}`);
   return Boolean(actual);
@@ -95,7 +105,7 @@ export function verifyTag(actual, expected) {
 export function verifyPackage({ metadata, attestation, name, version, integrity, sha, repository }) {
   const subject = attestation?.subject;
   const build = attestation?.predicate?.buildDefinition;
-  assert(typeof integrity === 'string' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity), 'Invalid npm integrity');
+  assert(typeof integrity === 'string' && integrityPattern.test(integrity), 'Invalid npm integrity');
   assert(metadata.name === name && metadata.version === version && metadata.dist?.integrity === integrity &&
     (!metadata.gitHead || metadata.gitHead === sha) &&
     attestation?._type === 'https://in-toto.io/Statement/v1' &&
@@ -111,12 +121,11 @@ export function verifyPackage({ metadata, attestation, name, version, integrity,
 }
 
 export async function completeRelease(io) {
-  // Check for collisions before making any mutations, then re-read remote state after publishing.
   const tagged = await io.checkTag();
   const published = await io.checkPackage();
-  const released = await io.checkRelease();
-  assert(!released || (tagged && published), 'Existing GitHub release is missing its tag or verified npm package');
+  assert(tagged || !published, 'npm version already exists without its verified tag');
   if (!tagged) await io.createTag();
+  assert(await io.checkTag(), 'Release tag disappeared');
   if (!published) {
     try {
       await io.publish();
@@ -127,5 +136,5 @@ export async function completeRelease(io) {
     assert(await io.checkPackage(), 'Published version is not visible yet; retry the release');
   }
   assert(await io.checkTag(), 'Release tag disappeared');
-  if (!released) await io.createRelease();
+  await io.publishDraft();
 }

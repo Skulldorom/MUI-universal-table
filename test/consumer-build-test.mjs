@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,16 +63,18 @@ ${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<
 `,
   );
 
-  const packageOutput = execFileSync(
-    "npm",
-    ["pack", "--json", "--ignore-scripts", "--pack-destination", workspace],
-    { cwd: root, encoding: "utf8" },
-  );
-  const packageResult = JSON.parse(packageOutput);
-  const packageInfo = Array.isArray(packageResult)
-    ? packageResult[0]
-    : Object.values(packageResult)[0];
-  await rename(join(workspace, packageInfo.filename), join(workspace, "mui-universal-table.tgz"));
+  const tarball = join(workspace, "mui-universal-table.tgz");
+  if (process.argv[2]) {
+    await copyFile(process.argv[2], tarball);
+  } else {
+    const packageOutput = execFileSync(
+      "npm",
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", workspace],
+      { cwd: root, encoding: "utf8" },
+    );
+    const [packageInfo] = Object.values(JSON.parse(packageOutput));
+    await rename(join(workspace, packageInfo.filename), tarball);
+  }
 
   execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
     cwd: workspace,
@@ -116,7 +118,10 @@ console.log("Packed package production runtime execution passed.");
     ],
     { cwd: workspace, env: { ...process.env, NODE_ENV: "production" }, stdio: "inherit" },
   );
-  execFileSync("npx", ["vite", "build"], { cwd: workspace, stdio: "inherit" });
+  execFileSync(process.execPath, [join(workspace, "node_modules", "vite", "bin", "vite.js"), "build"], {
+    cwd: workspace,
+    stdio: "inherit",
+  });
 
   const assetsDirectory = join(workspace, "dist", "assets");
   for (const asset of await readdir(assetsDirectory)) {
