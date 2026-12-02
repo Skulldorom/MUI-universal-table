@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   bootstrap, bootstrapIntegrity, classify, completeRelease, decodeProvenance,
-  increment, planVersion, releaseState, selectRelease, verifyBootstrap, verifyPackage, verifyTag,
+  increment, planVersion, releaseState, selectRelease, verifyBootstrap, verifyMetadata, verifyProvenance, verifyTag,
 } from './policy.mjs';
+
+function verifyPackage(expected) {
+  verifyMetadata(expected);
+  verifyProvenance(expected);
+}
 
 const a = bootstrap.sha;
 const b = 'b'.repeat(40);
@@ -125,6 +130,8 @@ function registry({ tag, published = false, failure } = {}) {
   const io = {
     checkTag: () => verifyTag(tag, b),
     checkPackage: () => published,
+    shouldPublish: () => true,
+    verifyRegistry: error => { if (!published) throw error; },
     createTag: () => { writes.push('tag'); tag = b; },
     publish: () => {
       writes.push('npm');
@@ -141,7 +148,7 @@ test('tag collision and npm version without a reservation tag are rejected befor
   await assert.rejects(completeRelease(wrongTag.io), /Tag points to/);
   assert.deepEqual(wrongTag.writes, []);
   const wrongPackage = registry({ published: true });
-  await assert.rejects(completeRelease(wrongPackage.io), /without its verified tag/);
+  await assert.rejects(completeRelease(wrongPackage.io), /Cannot finalize without its verified tag/);
   assert.deepEqual(wrongPackage.writes, []);
 });
 

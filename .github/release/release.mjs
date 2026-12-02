@@ -1,42 +1,35 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { releaseSkipReason, verifyReleaseEnvironment, verifyTests } from './authorization.mjs';
-import {
-  bootstrap, bootstrapIntegrity, completeRelease, decodeProvenance, planVersion,
-  releaseState, selectRelease, stableVersion, verifyBootstrap, verifyPackage, verifyTag,
-} from './policy.mjs';
+import { completeRelease, planVersion, releaseState, selectRelease, stableVersion, verifyTag } from './policy.mjs';
+import { digest, pollRegistry, registry, registryGet, RegistryPending, verifyRegistryPackage } from './registry.mjs';
 
 const env = process.env;
 const repository = env.GITHUB_REPOSITORY;
 const source = `${env.GITHUB_SERVER_URL}/${repository}`;
 const sha = env.GITHUB_SHA;
 const name = 'mui-universal-table';
-const registry = 'https://registry.npmjs.org';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
 function report(message) {
   console.log(message);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${message}\n`);
 }
-const digest = bytes => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
 const tagRef = version => `refs/tags/v${version}`;
-const npmVersion = version => get(`${registry}/${name}/${version}`);
+const npmVersion = (version, signal) => registryGet(`${name}/${version}`, { signal });
+const npmTags = signal => registryGet(`-/package/${name}/dist-tags`, { signal });
 
-async function get(url, headers = {}, binary = false) {
-  const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(30_000) });
-  if (response.status === 404) return null;
-  assert(response.ok, `GET ${url}: HTTP ${response.status}`);
-  return binary ? Buffer.from(await response.arrayBuffer()) : response.json();
-}
-
-function api(path) {
-  return get(`${env.GITHUB_API_URL}/repos/${repository}/${path}`, {
+async function api(path) {
+  const url = `${env.GITHUB_API_URL}/repos/${repository}/${path}`;
+  const response = await fetch(url, { headers: {
     Accept: 'application/vnd.github+json', Authorization: `Bearer ${env.GH_TOKEN}`,
     'X-GitHub-Api-Version': '2022-11-28',
-  });
+  }, redirect: 'error', signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return null;
+  assert(response.ok, `GET ${url}: HTTP ${response.status}`);
+  return response.json();
 }
 
 async function pages(path, key) {
@@ -65,23 +58,20 @@ function write(path, method, fields) {
   return JSON.parse(result);
 }
 
-async function packageExists(release, expectedIntegrity) {
-  const { version } = release;
-  const metadata = await npmVersion(version);
-  if (!metadata) return false;
-  const integrity = expectedIntegrity ?? metadata.dist?.integrity;
-  if (version === bootstrap.version) {
-    verifyBootstrap(metadata);
-    assert(integrity === bootstrapIntegrity, 'Unexpected bootstrap integrity');
-  } else {
-    const attestation = decodeProvenance(await get(`${registry}/-/npm/v1/attestations/${name}@${version}`));
-    verifyPackage({ metadata, attestation, name, version, sha: release.sha, integrity, repository: source });
-  }
-  const url = `${registry}/${name}/-/${name}-${version}.tgz`;
-  assert(metadata.dist.tarball === url, 'Unexpected npm tarball URL');
-  const tarball = await get(url, {}, true);
-  assert(tarball && digest(tarball) === integrity, 'Registry tarball integrity mismatch');
+const verifyPackage = (release, metadata, integrity, signal) =>
+  verifyRegistryPackage({ ...release, metadata, integrity, signal, name, repository: source });
+
+async function packageExists(release) {
+  const metadata = await npmVersion(release.version);
+  if (metadata === null) return false;
+  await verifyPackage(release, metadata);
   return true;
+}
+
+// Either version metadata or latest pointing at the reserved version is evidence of publication.
+// Never send a visible (even partly propagated) release back through the pack/publish path.
+async function packageVisible(version) {
+  return await npmVersion(version) !== null || (await npmTags())?.latest === version;
 }
 
 function context() {
@@ -125,7 +115,7 @@ async function prepare() {
   const { previous, pending, candidate, history, tags } = await state();
   if (!candidate) return;
   let version = pending?.version;
-  const reservedPackage = pending && await packageExists(pending);
+  const reservedPackage = pending && await packageVisible(pending.version);
   if (!pending || (!pending.automatic && !reservedPackage)) {
     const changes = [];
     for (const commit of history.slice(history.indexOf(sha), history.indexOf(previous.sha))) {
@@ -140,7 +130,7 @@ async function prepare() {
   let releaseId = pending?.id;
   assert(!published || (pending && tags.get(tag) === sha), 'Unexpected existing npm version without a reserved tag');
   if (!pending) {
-    const distTags = await get(`${registry}/-/package/${name}/dist-tags`);
+    const distTags = await npmTags();
     assert(distTags?.latest === previous.version, 'npm latest does not match the completed release baseline');
     // Never reserve a new release for an older push. Existing reservations keep their original source.
     if (remoteRefs('refs/heads/main').get('refs/heads/main') !== sha) {
@@ -155,7 +145,7 @@ async function prepare() {
   output('id', releaseId);
   output('version', version);
   output('mode', published ? 'finalize' : 'pack');
-  report(published ? `Packing skipped: npm already has verified ${tag}; finalizing the GitHub draft only.`
+  report(published ? `Packing skipped: npm already exposes ${tag}; verifying the registry before finalizing the GitHub draft.`
     : `${pending ? 'Resuming' : 'Reserved'} ${tag} for ${sha}; packing and testing the release tarball.`);
 }
 
@@ -180,26 +170,36 @@ async function publish() {
       'Release reservation changed; rerun all Release jobs');
   };
   const checkTag = () => verifyTag(peel(remoteRefs(tagRef(version), `${tagRef(version)}^{}`), tagRef(version)), sha);
-  const checkPackage = () => packageExists(pending, integrity);
   await checkDraft();
-  assert(integrity || await checkPackage(), 'No verified npm package or tested artifact; rerun all Release jobs');
   await completeRelease({
-    checkTag, checkPackage,
+    checkTag,
+    // A finalize-only job must never publish, even if the registry view regresses after prepare.
+    finalizeOnly: !integrity,
+    checkPackage: () => packageVisible(version),
     createTag: () => write('git/refs', 'POST', { ref: tagRef(version), sha }),
-    publish: async () => {
+    shouldPublish: async () => {
       assert(integrity, 'Missing tested tarball');
       await checkDraft();
-      const tags = await get(`${registry}/-/package/${name}/dist-tags`);
+      if (await npmVersion(version) !== null) return false;
+      const tags = await npmTags();
+      if (tags?.latest === version) return false;
       assert(tags?.latest === previous.version, 'npm latest does not match the completed release baseline');
       assert(checkTag(), 'Release tag disappeared before publishing');
-      execFileSync('npm', ['publish', tarball, '--provenance', '--access', 'public', '--tag', 'latest', '--ignore-scripts',
-        `--registry=${registry}`], { stdio: 'inherit' });
+      return true;
     },
+    publish: () => execFileSync('npm', ['publish', tarball, '--provenance', '--access', 'public', '--tag', 'latest',
+      '--ignore-scripts', `--registry=${registry}`], { stdio: 'inherit' }),
+    verifyRegistry: publishError => pollRegistry({ label: `${name}@${version}`, report, publishError, check: async signal => {
+      await verifyPackage(pending, await npmVersion(version, signal), integrity, signal);
+      const latest = (await npmTags(signal))?.latest;
+      if (latest == null || latest === previous.version) {
+        throw new RegistryPending(`latest dist-tag is ${latest ?? 'not visible'}; expected ${version}`);
+      }
+      assert(latest === version, `Unexpected npm latest dist-tag: ${JSON.stringify(latest)}; expected ${version}`);
+    } }),
     publishDraft: async () => {
       await checkDraft();
       assert(checkTag(), 'Release tag disappeared before publishing the draft');
-      const tags = await get(`${registry}/-/package/${name}/dist-tags`);
-      assert(tags?.latest === version, 'Verified npm release is not on the latest dist-tag');
       // GitHub ignores target_commitish with an existing tag. Use the default branch to avoid
       // the separate Workflows permission check for targets whose workflow files differ from main.
       const release = write(`releases/${id}`, 'PATCH', { draft: false, target_commitish: 'main', make_latest: 'true' });

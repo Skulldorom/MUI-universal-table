@@ -94,13 +94,17 @@ export function verifyTag(actual, expected) {
   return Boolean(actual);
 }
 
-export function verifyPackage({ metadata, attestation, name, version, integrity, sha, repository }) {
+export function verifyMetadata({ metadata, name, version, integrity, sha }) {
+  assert(typeof integrity === 'string' && integrityPattern.test(integrity), 'Invalid npm integrity');
+  assert(metadata?.name === name && metadata.version === version && metadata.dist?.integrity === integrity &&
+    (!metadata.gitHead || metadata.gitHead === sha),
+  `Existing npm version ${name}@${version} does not match the release tarball or source metadata`);
+}
+
+export function verifyProvenance({ attestation, name, version, integrity, sha, repository }) {
   const subject = attestation?.subject;
   const build = attestation?.predicate?.buildDefinition;
-  assert(typeof integrity === 'string' && integrityPattern.test(integrity), 'Invalid npm integrity');
-  assert(metadata.name === name && metadata.version === version && metadata.dist?.integrity === integrity &&
-    (!metadata.gitHead || metadata.gitHead === sha) &&
-    attestation?._type === 'https://in-toto.io/Statement/v1' &&
+  assert(attestation?._type === 'https://in-toto.io/Statement/v1' &&
     attestation.predicateType === 'https://slsa.dev/provenance/v1' &&
     subject?.length === 1 && subject[0].name === `pkg:npm/${name}@${version}` &&
     subject[0].digest?.sha512 === Buffer.from(integrity.slice('sha512-'.length), 'base64').toString('hex') &&
@@ -114,19 +118,20 @@ export function verifyPackage({ metadata, attestation, name, version, integrity,
 
 export async function completeRelease(io) {
   const tagged = await io.checkTag();
-  const published = await io.checkPackage();
-  assert(tagged || !published, 'npm version already exists without its verified tag');
+  const published = io.finalizeOnly || await io.checkPackage();
+  assert(tagged || !published, 'Cannot finalize without its verified tag');
   if (!tagged) await io.createTag();
   assert(await io.checkTag(), 'Release tag disappeared');
-  if (!published) {
+  let publishError;
+  if (!published && await io.shouldPublish()) {
     try {
       await io.publish();
     } catch (error) {
-      // A transport failure can occur after npm has accepted the tarball.
-      if (!await io.checkPackage()) throw error;
+      // Even a failed command can mean npm accepted the tarball. Only verify from here on.
+      publishError = error;
     }
-    assert(await io.checkPackage(), 'Published version is not visible yet; retry the release');
   }
+  await io.verifyRegistry(publishError);
   assert(await io.checkTag(), 'Release tag disappeared');
   await io.publishDraft();
 }

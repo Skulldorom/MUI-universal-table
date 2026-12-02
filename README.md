@@ -1,7 +1,8 @@
 # MUI Universal Table
 
-[![Tests](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/tests.yml/badge.svg)](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/tests.yml)
-[![Release](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/release.yml/badge.svg)](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/release.yml)
+[![npm version](https://img.shields.io/npm/v/mui-universal-table)](https://www.npmjs.com/package/mui-universal-table)
+[![Tests](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/tests.yml?query=branch%3Amain)
+[![Release](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Skulldorom/MUI-universal-table/actions/workflows/release.yml?query=branch%3Amain)
 [![GitHub release](https://img.shields.io/github/v/release/Skulldorom/MUI-universal-table)](https://github.com/Skulldorom/MUI-universal-table/releases)
 [![Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/skulldorom)
 
@@ -15,13 +16,13 @@ A comprehensive, feature-rich table component built with Material-UI for React a
 
 - 🔍 **Built-in Search** - Filter data across searchable columns
 - 📄 **Pagination** - Handle large datasets with customizable page sizes
-- 🔄 **Sorting** - Sort by any column with visual indicators
-- ✅ **Row Selection** - Single or multiple row selection with checkboxes
+- 🔄 **Sorting** - Sort locally or request server sorting on configured columns
+- ✅ **Row Selection** - Select rows with checkboxes and run a batch action
 - 📊 **Sub-tables** - Expandable nested tables for hierarchical data
 - 🎨 **Customizable** - Extensive styling and behavior customization
-- ⚡ **Performance** - Optimized for large datasets with lazy loading support
-- 🔄 **Refresh** - Built-in reload functionality
-- 📱 **Responsive** - Mobile-friendly design
+- ⚡ **Large datasets** - Fetch one page at a time with controlled server-side pagination
+- 🔄 **Refresh** - Optional reload button wired to your callback
+- 📱 **Narrow screens** - The table scrolls horizontally when needed
 
 ## Installation
 
@@ -40,8 +41,7 @@ npm install react react-dom @mui/material @emotion/react @emotion/styled @mui/ic
 ## Basic Usage
 
 ```jsx
-import React from "react";
-import { UniversalTable } from "mui-universal-table";
+import { UniversalTable } from "mui-universal-table"; // Also available as the default export.
 
 const headers = [
   { id: "name", label: "Name", searchable: true },
@@ -55,17 +55,7 @@ const data = [
 ];
 
 function MyTable() {
-  const [loading, setLoading] = React.useState(false);
-
-  return (
-    <UniversalTable
-      data={data}
-      headers={headers}
-      name="Users"
-      loading={loading}
-      setLoading={setLoading}
-    />
-  );
+  return <UniversalTable data={data} headers={headers} name="Users" />;
 }
 ```
 
@@ -77,23 +67,41 @@ function MyTable() {
 | `headers`          | `array`    | **required** | Array of header configuration objects                                                                                                                     |
 | `name`             | `string`   | -            | Table title                                                                                                                                               |
 | `loading`          | `bool`     | `false`      | Shows skeleton loading state over the table                                                                                                               |
-| `setLoading`       | `func`     | -            | Called when the table needs new data. In async mode receives a payload object (see [Legacy Async Mode](https://skulldorom.github.io/MUI-universal-table/docs/async-usage)); otherwise called with `true`  |
+| `setLoading`       | `func`     | -            | Legacy callback. Receives an `AsyncLoadingPayload` in legacy async mode; otherwise receives `true` on reload if `onReload` is absent |
 | `onReload`         | `func`     | -            | Preferred reload callback — fires when the user clicks the reload button. Takes priority over `setLoading` for reload                                     |
-| `asyncPages`       | `number`   | -            | Enables server-side search and sort. Set to the number of pages to request. When provided, `setLoading` is called with a payload object instead of `true` |
+| `asyncPages`       | `number`   | -            | Positive page count enables legacy batch loading and requires `setLoading`. Cannot be combined with any controlled server mode |
+| `showPagination`   | `bool`     | `!subTable`  | Show the footer. If hidden in client mode, display all matching rows |
+| `showToolbar`      | `bool`     | `!subTable`  | Show the toolbar if search or reload is available |
 | `selectRows`       | `bool`     | `false`      | Enable row selection                                                                                                                                      |
 | `selectID`         | `string`   | -            | Property to use as unique identifier for selection                                                                                                        |
-| `onSelection`      | `func`     | -            | Callback when rows are selected                                                                                                                           |
+| `onSelection`      | `(ids: unknown[]) => void \| Promise<void>` | - | Called by the selection banner's action, not by each checkbox. Selection clears after the callback returns or its promise resolves |
 | `subTable`         | `bool`     | `false`      | Whether this is a nested sub-table                                                                                                                        |
 | `hideBadge`        | `bool`     | `false`      | Hide badges on expandable rows                                                                                                                            |
 | `reloadBtnLoading` | `bool`     | `false`      | Loading state for reload button                                                                                                                           |
-| `lazyloading`      | `bool`     | `false`      | Enable lazy loading indicator                                                                                                                             |
+| `lazyloading`      | `bool`     | `false`      | Show the batch-loading progress indicator; does not fetch anything |
 | `currentPage`      | `number`   | -            | Current page for lazy loading                                                                                                                             |
 | `totalPages`       | `number`   | -            | Total pages for lazy loading                                                                                                                              |
 | `selectIcon`       | `element`  | -            | Custom icon for selection action                                                                                                                          |
 | `pageSizeOptions`  | `number[]` | -            | Override default page size options (e.g. `[10, 25, 50]`)                                                                                                  |
-| `persistSearch`    | `bool`     | `false`      | Persist the search term to `sessionStorage` (requires `name` prop)                                                                                        |
+| `persistSearch`    | `bool`     | `false`      | Legacy storage option. The table does not currently save search terms; use parent state with controlled `searchTerm` to retain server searches |
 
 ## Controlled server-side pagination
+
+| Prop | Type | Default / behavior |
+| ---- | ---- | ------------------ |
+| `paginationMode` | `"client" \| "server"` | `"client"` slices local rows. `"server"` renders the supplied page without slicing it again. |
+| `page` | `number` | Required in server pagination. Zero-based, nonnegative integer. |
+| `pageSize` | `number` | Required in server pagination. Positive integer. |
+| `rowCount` | `number` | Required in server pagination. Total matching rows across all pages, not `data.length`. |
+| `onPaginationChange` | `(pagination: PaginationModel) => void` | Required in server pagination. Receives `{ page, pageSize }`; a size change proposes page `0`. |
+| `sortingMode` | `"client" \| "server"` | Defaults to `paginationMode`. `"client"` sorts supplied rows, not the entire backend dataset. |
+| `sortModel` | `SortModel` | Optional controlled server sort indicator: `{ column, direction }`, with `"asc"` or `"desc"`. Use `column: ""` for no sort. |
+| `onSortChange` | `(sort: SortModel) => void` | Server sort request. Without it, even `sortable: true` headers are noninteractive. |
+| `filterMode` | `"client" \| "server"` | Defaults to `paginationMode`. `"client"` filters only the supplied rows. |
+| `searchTerm` | `string` | Optional controlled search text for server filtering. |
+| `onSearchChange` | `(term: string) => void` | Server search request, including `""` to clear. Without it, the built-in search is hidden in server filtering mode. |
+
+Keep the query in parent state and fetch again when it changes. For example, with a parent-owned `query` initialized to `{ page: 0, pageSize: 5, searchTerm: "", sort: { column: "", direction: "asc" } }`:
 
 ```jsx
 <UniversalTable
@@ -101,23 +109,28 @@ function MyTable() {
   headers={headers}
   loading={loading}
   paginationMode="server"
-  page={pagination.page}
-  pageSize={pagination.pageSize}
+  page={query.page}
+  pageSize={query.pageSize}
   rowCount={totalMatchingRows}
   pageSizeOptions={[5, 10, 25, 50]}
-  onPaginationChange={setPagination}
-  sortingMode="server"
-  onSortChange={handleSort}
-  filterMode="server"
-  onSearchChange={handleSearch}
+  onPaginationChange={(pagination) => setQuery((prev) => ({ ...prev, ...pagination }))}
+  sortModel={query.sort}
+  onSortChange={(sort) => setQuery((prev) => ({ ...prev, sort, page: 0 }))}
+  searchTerm={query.searchTerm}
+  onSearchChange={(searchTerm) => setQuery((prev) => ({ ...prev, searchTerm, page: 0 }))}
 />
 ```
 
-Initialize `pagination` to `{ page: 0, pageSize: 5 }` for five rows. Pass only the current backend page and the total matching count. The table uses one MUI footer and does not fetch or re-slice server data. Server pagination defaults to server sorting and filtering; use `sortable: true` to enable server sort actions. Server mode only shows controls it can service: without `onSortChange`, sortable headers are noninteractive, and without `onSearchChange` the built-in search is hidden. The parent owns requests and resets `page` to `0` on search, sort, or advanced filter changes. Size changes already propose page `0`.
+Pass only the current backend page as `data` and the total matching count as `rowCount`. The table does not fetch data. Reset the parent page to `0` for a new search, sort, or external filter; correct it and refetch if a smaller result count invalidates it. Mark backend-sortable columns with `sortable: true`. Use a stable, unique `selectID` when enabling selection: selected IDs persist across pages, but the header checkbox affects only the current page.
 
-Expandable `subRow` headers do not require `subTable`. Keep `subTable` for nested styling; `showPagination` and `showToolbar` override its existing defaults independently. Use a stable `selectID` for selection across server pages. Keep `asyncPages` for existing batch-loaded tables; do not combine it with controlled server modes.
+See the [controlled server-side guide](https://skulldorom.github.io/MUI-universal-table/docs/controlled-server) for a complete abortable request example.
 
-See the [controlled server-side guide](https://skulldorom.github.io/MUI-universal-table/docs/controlled-server) for optional controlled search/sort state and an abortable request example.
+## Legacy async and lazy loading
+
+- **Legacy async (`asyncPages`):** Use for batch-loaded tables that still paginate the supplied rows locally. On initial load, search, sortable-header clicks, and reload (unless `onReload` is supplied), `setLoading` receives `{ searchTerm, direction, column, pages }`. Search requests are debounced. Do not combine `asyncPages` with server pagination, sorting, or filtering.
+- **Lazy-loading indicator (`lazyloading`, `currentPage`, `totalPages`):** Shows progress while the parent loads batches. It does not request data or control the footer page. Do not use `currentPage` or `totalPages` in place of the controlled `page` or `rowCount` props.
+
+See [legacy async usage](https://skulldorom.github.io/MUI-universal-table/docs/async-usage) for batch-loading examples.
 
 ## Header Configuration
 
@@ -133,7 +146,12 @@ Each header object can have the following properties:
 | `sortable`   | `bool`    | Enables server sorting for the column. Controlled mode calls `onSortChange`; legacy async mode calls `setLoading`. |
 | `component`  | `func`    | Custom render function `(rowData) => ReactElement`                                                                                                                                      |
 | `cellProps`  | `object`  | Additional props for table cells                                                                                                                                                        |
-| `subRow`     | `bool`    | Column contains expandable sub-table data                                                                                                                                               |
+| `subRow`     | `bool`    | The row value at `id` is an array of nested rows. The parent does not need `subTable`. |
+| `headers`    | `TableHeader[]` | Column definitions for the nested table. |
+| `subTitle`   | `string`  | Nested table title. |
+| `loading`    | `bool`    | Show the nested table's loading skeleton. |
+| `setLoading` | `(loading: boolean) => void` | Legacy reload callback passed through to the nested table. |
+| `onReload`   | `() => void` | Preferred nested reload callback, passed through to the nested table. Nested styling currently hides its toolbar. |
 | `iconColor`  | `string`  | Color for expand/collapse icons                                                                                                                                                         |
 | `openIcon`   | `element` | Custom icon for expanding                                                                                                                                                               |
 | `closeIcon`  | `element` | Custom icon for collapsing                                                                                                                                                              |
