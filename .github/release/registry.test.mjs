@@ -23,6 +23,15 @@ const hash = createHash('sha512').update(bytes).digest('base64');
 // Exercise the production CLI and command arguments without calling GitHub or npm.
 const preload = `
 import { readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import timers from 'node:timers/promises';
+let now = 0;
+Object.defineProperty(performance, 'now', { value: () => now });
+timers.setTimeout = async delay => { now += delay; };
+syncBuiltinESMExports();
+const reads = {};
+const delayed = (key, count) => (reads[key] = (reads[key] ?? 0) + 1) <= count;
+const missing = () => new Response(null, { status: 404 });
 const root = 'https://github.com/${repository}';
 const path = '/repos/${repository}/';
 const version = '${version}';
@@ -61,19 +70,31 @@ globalThis.fetch = async url => {
     }
   }
   if (origin === 'https://registry.npmjs.org') {
-    if (pathname.endsWith('/dist-tags')) return Response.json({ latest: data.published ? version : '2.1.99' });
+    if (pathname.endsWith('/dist-tags')) {
+      return Response.json({ latest: data.published && !delayed('latest', data.latestDelay) ? data.wrongLatest ?? version : '2.1.99' });
+    }
     const baseline = pathname.includes('2.1.99');
-    if (!baseline && !data.published) return new Response(null, { status: 404 });
+    if (!baseline && !data.published) return missing();
     const v = baseline ? '2.1.99' : version;
     if (pathname.includes('/attestations/')) {
-      const statement = attestation(baseline ? '${older}' : '${sha}');
+      if (!baseline && delayed('attestation404', data.attestation404)) return missing();
+      if (!baseline && delayed('attestation', data.attestationDelay)) return Response.json({ attestations: [] });
+      if (!baseline && data.badProvenance) return Response.json({ attestations: [{ predicateType: 'https://slsa.dev/provenance/v1' }] });
+      const statement = attestation(baseline ? '${older}' : data.wrongSource ? '${newer}' : '${sha}');
       statement.subject[0].name = 'pkg:npm/' + name + '@' + v;
       return Response.json({ attestations: [{ predicateType: statement.predicateType, bundle: { dsseEnvelope: {
         payloadType: 'application/vnd.in-toto+json', payload: Buffer.from(JSON.stringify(statement)).toString('base64'),
       } } }] });
     }
-    if (pathname.endsWith('.tgz')) return new Response(!baseline && data.corrupt ? 'corrupt' : '${bytes}');
-    return Response.json({ name, version: v, dist: { integrity, tarball: 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + v + '.tgz' } });
+    if (pathname.endsWith('.tgz')) {
+      if (!baseline && delayed('tarball', data.tarballDelay)) return missing();
+      return new Response(!baseline && data.corrupt ? 'corrupt' : '${bytes}');
+    }
+    if (!baseline && delayed('metadata', data.metadataDelay)) return missing();
+    if (!baseline && delayed('metadata503', data.metadata503)) return new Response(null, { status: 503 });
+    if (!baseline && data.metadata403) return new Response(null, { status: 403 });
+    return Response.json({ name, version: v, gitHead: !baseline && data.wrongGitHead ? '${newer}' : undefined,
+      dist: { integrity, tarball: 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + v + '.tgz' } });
   }
   throw new Error('Unexpected request: ' + url);
 };
@@ -179,7 +200,8 @@ test('reserves the pending pagination minor and publishes only once across retri
   assert.throws(() => run('publish'), /Missing successful Smoke tests/);
   assert.deepEqual(state().writes, ['draft']);
   update({ ...state(), failedJob: null });
-  assert.throws(() => run('publish'), /Command failed: npm publish/);
+  assert.throws(() => run('publish'), /verification timed out after 300s/);
+  assert.match(summary(), /npm publish exited unsuccessfully.*Command failed: npm publish/);
   assert.deepEqual(state().writes, ['draft', 'tag', 'npm']);
   assert.match(run('prepare'), /mode=pack/);
   update({ ...state(), failBeforeAccept: false, failAfterAccept: true });
@@ -199,16 +221,84 @@ test('refuses to tag or publish when the tested artifact digest changes', async 
 });
 
 test('finalizes without a rebuild only after verifying the exact registry bytes', async t => {
-  const { run, state, update } = await setup(t);
+  const { run, state, update, summary } = await setup(t);
   run('prepare');
   update({ ...state(), tag: sha, published: true, corrupt: true });
-  assert.throws(() => run('prepare'), /Registry tarball integrity mismatch/);
+  assert.match(run('prepare'), /mode=finalize/);
   assert.throws(() => run('publish', { PACK_RESULT: '' }), /Registry tarball integrity mismatch/);
+  assert.doesNotMatch(summary(), /retrying/);
   update({ ...state(), corrupt: false });
   assert.match(run('prepare'), /mode=finalize/);
   run('publish', { PACK_RESULT: '' });
   assert.deepEqual(state().writes, ['draft', 'release']);
 });
+
+test('polls delayed metadata, tarball, provenance and latest without another publish', async t => {
+  const { run, state, update, summary } = await setup(t);
+  run('prepare');
+  update({ ...state(), metadataDelay: 1, metadata503: 1, tarballDelay: 1, attestation404: 1,
+    attestationDelay: 1, latestDelay: 1, failAfterAccept: true });
+  run('publish');
+  assert.match(summary(), /metadata returned HTTP 404; retrying in 2s/);
+  assert.match(summary(), /HTTP 503; retrying in 4s/);
+  assert.match(summary(), /tarball returned HTTP 404; provenance is not visible yet; retrying in 8s/);
+  assert.match(summary(), /provenance is not visible yet; retrying in 16s/);
+  assert.match(summary(), /latest dist-tag is 2\.1\.99; expected 2\.2\.0; retrying in 30s/);
+  assert.match(summary(), /Verified npm mui-universal-table@2\.2\.0 after 6 attempt\(s\) in 60s/);
+  assert.deepEqual(state().writes, ['draft', 'tag', 'npm', 'release']);
+});
+
+test('times out with a reserved draft, then recovers without a second publish', async t => {
+  const { run, state, update, summary } = await setup(t);
+  run('prepare');
+  update({ ...state(), metadataDelay: 100 });
+  assert.throws(() => run('publish'), /verification timed out after 300s .*metadata returned HTTP 404/);
+  assert.match(summary(), /Draft remains reserved; rerun all jobs of the matching Release run/);
+  assert.deepEqual(state().writes, ['draft', 'tag', 'npm']);
+  assert.equal(state().releases[0].draft, true);
+  // latest is already visible, but metadata and provenance still lag on the rerun.
+  update({ ...state(), metadataDelay: 2, attestationDelay: 1 });
+  assert.match(run('prepare'), /mode=finalize/);
+  run('publish', { PACK_RESULT: '' });
+  assert.match(summary(), /Verified npm mui-universal-table@2\.2\.0 after 4 attempt/);
+  assert.deepEqual(state().writes, ['draft', 'tag', 'npm', 'release']);
+});
+
+test('a packed job skips npm publish if the reserved version becomes visible after prepare', async t => {
+  const { run, state, update } = await setup(t);
+  assert.match(run('prepare'), /mode=pack/);
+  update({ ...state(), tag: sha, published: true, tarballDelay: 1 });
+  run('publish');
+  assert.deepEqual(state().writes, ['draft', 'release']);
+});
+
+test('a finalize-only job cannot publish if both registry signals disappear after prepare', async t => {
+  const { run, state, update } = await setup(t);
+  run('prepare');
+  update({ ...state(), tag: sha, published: true, metadataDelay: 100 });
+  assert.match(run('prepare'), /mode=finalize/);
+  update({ ...state(), latestDelay: 100 });
+  assert.throws(() => run('publish', { PACK_RESULT: '' }), /verification timed out after 300s/);
+  assert.deepEqual(state().writes, ['draft']);
+});
+
+for (const [fixture, diagnostic] of [
+  [{ wrongGitHead: true, attestation404: 100 }, /does not match the release tarball or source metadata/],
+  [{ wrongSource: true, tarballDelay: 100 }, /does not match the release tarball and source provenance/],
+  [{ badProvenance: true }, /Invalid npm provenance envelope/],
+  [{ corrupt: true, attestation404: 100 }, /Registry tarball integrity mismatch/],
+  [{ wrongLatest: '3.0.0' }, /Unexpected npm latest dist-tag/],
+  [{ metadata403: true, metadataDelay: 1 }, /HTTP 403/],
+]) {
+  test(`stops polling immediately on ${Object.keys(fixture)[0]}`, async t => {
+    const { run, state, update, summary } = await setup(t);
+    run('prepare');
+    update({ ...state(), ...fixture });
+    assert.throws(() => run('publish'), diagnostic);
+    assert.equal(summary().match(/retrying/g)?.length ?? 0, fixture.metadata403 ? 1 : 0);
+    assert.deepEqual(state().writes, ['draft', 'tag', 'npm']);
+  });
+}
 
 test('reports ineligible or stale runs without creating a reservation', async t => {
   const { run, state, update, summary } = await setup(t);
