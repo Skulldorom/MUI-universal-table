@@ -9,7 +9,7 @@ const initialRows = [
 ];
 
 const headers = [
-  // Keep nested columns first so their toggle cells align with the headers.
+  { id: "name", label: "Employee", searchable: true },
   {
     id: "projects",
     label: "Projects",
@@ -17,7 +17,6 @@ const headers = [
     subTitle: "Employee projects",
     headers: [{ id: "name", label: "Project" }, { id: "role", label: "Role" }],
   },
-  { id: "name", label: "Employee", searchable: true },
   {
     id: "status",
     label: "Status",
@@ -48,8 +47,9 @@ export default function ComprehensiveExample() {
         ids.includes(row.id) ? { ...row, status: "Archived" } : row
       )));
       setMessage(`Archived ${ids.length} employee records.`);
-    } catch {
-      setMessage("Archive failed. Select the rows again to retry.");
+    } catch (error) {
+      setMessage("Archive failed. Retry the batch action.");
+      throw error;
     } finally {
       pending.current = false;
       setLoading(false);

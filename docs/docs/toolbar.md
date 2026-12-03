@@ -45,7 +45,7 @@ The original Material UI toolbar keeps its viewport-based layout: built-in contr
 
 Either slot can render without search or reload. An absent or empty slot adds no visible row, and no controls means no toolbar row. Return `null` for a collapsed panel or an unavailable action. To keep custom controls visible when `showToolbar={false}`, render them outside the table.
 
-- **Search:** Available in client filtering and legacy async mode. In server filtering (`filterMode="server"`, the default with server pagination), pass `onSearchChange` to show it. Pass `searchTerm` as well to control the displayed value. Update that value immediately, even if requests are debounced. [`persistSearch`](./props#persistsearch) does not currently restore or save search text; manage persistence in the application.
+- **Search:** Available in client filtering and legacy async mode. In server filtering (`filterMode="server"`, the default with server pagination), pass `onSearchChange` to show it. Pass `searchTerm` as well to control the displayed value. Update that value immediately, even if requests are debounced. [`persistSearch`](./props#persistsearch) saves local client or legacy search for named tables. Manage server search persistence in the application.
 - **Reload:** Available with `onReload` or the legacy `setLoading` callback. `onReload` takes precedence. `reloadBtnLoading` disables the button independently of `loading`, which controls the table body's skeleton. Neither flag manages requests or disables consumer controls.
 
 ## Custom buttons, dropdowns, and panels
