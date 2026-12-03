@@ -28,9 +28,14 @@ export function verifyCompatibilityMatrix({ needs, jobs, sha }) {
   return compatibilityJobs;
 }
 
-export async function fetchRunJobs({ apiUrl, repository, runId, attempt, token }) {
+export function verifyRun({ needs, run, jobs }) {
+  assert(run?.head_sha, 'Compatibility aggregate received no run metadata.');
+  return verifyCompatibilityMatrix({ needs, jobs, sha: run.head_sha });
+}
+
+async function fetchAttemptJson({ apiUrl, repository, runId, attempt, token }, resource) {
   const response = await fetch(
-    `${apiUrl}/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
+    `${apiUrl}/repos/${repository}/actions/runs/${runId}/attempts/${attempt}${resource}`,
     {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -39,24 +44,35 @@ export async function fetchRunJobs({ apiUrl, repository, runId, attempt, token }
     },
   );
   if (!response.ok) {
-    throw new Error(`Could not read Actions jobs: ${response.status} ${response.statusText}`);
+    throw new Error(`Could not read Actions ${resource ? 'jobs' : 'run'}: ${response.status} ${response.statusText}`);
   }
-  const result = await response.json();
+  return response.json();
+}
+
+export async function fetchRunJobs(options) {
+  const result = await fetchAttemptJson(options, '/jobs?per_page=100');
   return result.jobs;
 }
 
+export async function fetchRunAttempt(options) {
+  return fetchAttemptJson(options, '');
+}
+
 async function main() {
-  const jobs = await fetchRunJobs({
+  const options = {
     apiUrl: process.env.GITHUB_API_URL,
     repository: process.env.GITHUB_REPOSITORY,
     runId: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,
     token: process.env.GH_TOKEN,
-  });
-  const verified = verifyCompatibilityMatrix({
+  };
+  const [run, jobs] = await Promise.all([fetchRunAttempt(options), fetchRunJobs(options)]);
+  // On pull_request events GITHUB_SHA is the merge commit, while matrix jobs
+  // report the PR head SHA. The run attempt is the canonical head for both.
+  const verified = verifyRun({
     needs: JSON.parse(process.env.NEEDS ?? '{}'),
+    run,
     jobs,
-    sha: process.env.GITHUB_SHA,
   });
   console.log(`All compatibility matrix jobs succeeded: ${verified.join(', ')}`);
 }
