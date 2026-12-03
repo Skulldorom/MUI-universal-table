@@ -13,12 +13,12 @@
 `toolbarActions` and `toolbarContent` accept React nodes. Use a fragment to let independent controls wrap, or supply your own grouped component. If a group manages its own layout, make it responsive too. Oversized content can scroll within its slot instead of widening the table; prefer portaled dropdown menus when a popup needs to extend beyond the slot.
 
 ```jsx
-import { useId, useState } from "react";
+import { useState } from "react";
 import { Button } from "@mui/material";
 import { UniversalTable } from "mui-universal-table";
 
 function OrdersTable({ rows, headers, reload, exportRows }) {
-  const panelId = useId();
+  const [panelId] = useState("advanced-filters");
   const [expanded, setExpanded] = useState(false);
   const [status, setStatus] = useState("all");
   const [reference, setReference] = useState("");
@@ -72,6 +72,12 @@ Return `null` for collapsed content to leave no visible panel row. The library d
 Let the application own the query and supply the current page of rows and the total count. For example, `useOrders` below represents the application's data hook. Reset the page in the consumer when search or a custom filter changes.
 
 ```jsx
+import { useState } from "react";
+import { Button } from "@mui/material";
+import { UniversalTable } from "mui-universal-table";
+// Application-owned hook: returns the current page, total count, and loader.
+import { useOrders } from "./useOrders";
+
 function ServerOrders({ headers, exportOrders }) {
   const [query, setQuery] = useState({ page: 0, pageSize: 25, searchTerm: "", status: "all" });
   const { rows, total, loading, reload } = useOrders(query);
@@ -112,6 +118,7 @@ function ServerOrders({ headers, exportOrders }) {
 - `showToolbar` defaults to `true` for top-level tables and `false` for `subTable`. Overriding it does not change `showPagination`.
 - Search remains available for client filtering and legacy async loading. In server filtering mode it requires `onSearchChange`. Reload requires `onReload` or the legacy `setLoading` callback. Slots work even when neither built-in control is available.
 - In stacked mode, missing titles and controls leave no visible row. No title or controls are duplicated when enabling the layout.
+- The toolbar is tested against MUI 5, 6, 7, and 9 with React 17, 18, and 19. MUI 8 is omitted because npm has no stable 8.x release; the peer range still accepts it if one is published.
 
 ```jsx
 // Existing consumers can keep using the table without any new props.

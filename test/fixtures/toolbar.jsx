@@ -11,12 +11,13 @@ export default function Orders() {
   const params = new URLSearchParams(location.search);
   const compact = params.has("compact");
   const oversized = params.has("oversized");
+  const legacy = params.has("legacy");
 
   return (
     <main id="fixture" style={{ maxWidth: compact ? 340 : undefined, display: "grid" }}>
       <UniversalTable
         name="Orders"
-        toolbarLayout="stacked"
+        toolbarLayout={legacy ? "legacy" : "stacked"}
         toolbarActions={
           <>
             {oversized && <button type="button" style={{ width: 900, flexShrink: 0 }}>Oversized action</button>}
@@ -35,6 +36,7 @@ export default function Orders() {
         }
         toolbarContent={open ? (
           <section id="advanced-filters" aria-label="Advanced filters">
+            {oversized && <div style={{ width: 900 }}>Wide filter panel</div>}
             <label>Reference <input /></label>
           </section>
         ) : null}

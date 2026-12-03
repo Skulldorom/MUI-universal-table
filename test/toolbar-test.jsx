@@ -46,10 +46,12 @@ test.each(["legacy", "stacked"])("%s slots do not need built-in controls and res
 });
 
 test.each([
+  ["actions only", { toolbarActions: <button>Export</button> }, "button", "Export"],
   ["search only", { filterMode: "client" }, "textbox", "Search"],
   ["reload only", { onReload: () => {} }, "button", "Reload"],
   ["title only", { name: "Title" }, "heading", "Title"],
   ["content only", { toolbarContent: <button>Reset</button> }, "button", "Reset"],
+  ["empty arrays", { toolbarActions: [], toolbarContent: [] }, null, null],
   ["empty", {}, null, null],
 ])("stacked %s renders no unused rows", (_, extraProps, role, name) => {
   render(<UniversalTable {...props} showPagination={false} filterMode="server" toolbarLayout="stacked" {...extraProps} />);
@@ -58,6 +60,26 @@ test.each([
   const rows = [...table.closest(".MuiPaper-root").children];
   expect(rows).toHaveLength(1 + expectedRows.length);
   for (const row of expectedRows) renderedBefore(row, table);
+});
+
+test.each(["legacy", "stacked"])("%s toolbar collapses slots that render nothing", (toolbarLayout) => {
+  function PermissionGate() {
+    return null;
+  }
+  render(<UniversalTable {...props} showPagination={false} toolbarLayout={toolbarLayout} filterMode="server"
+    toolbarActions={<PermissionGate />} toolbarContent={<PermissionGate />} />);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Export|Reload/ })).not.toBeInTheDocument();
+  const toolbar = document.querySelector(".MuiToolbar-root");
+  if (toolbar) {
+    const style = window.getComputedStyle(toolbar);
+    expect(parseFloat(style.minHeight)).toBe(0);
+    expect(parseFloat(style.paddingTop)).toBe(0);
+    expect(parseFloat(style.paddingBottom)).toBe(0);
+  }
+  const paper = screen.getByRole("table").closest(".MuiPaper-root");
+  expect(paper.lastElementChild).toContainElement(screen.getByRole("table"));
 });
 
 test("nested toolbar visibility defaults to off; enabling it does not enable pagination", () => {

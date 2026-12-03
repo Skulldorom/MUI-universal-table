@@ -14,7 +14,6 @@ const actionStyles = {
   // Oversized consumer components can scroll locally without widening the table.
   overflowX: "auto",
   p: "2px", // Leave room for focus outlines inside the scroll area.
-  "&:empty": { display: "none" },
 };
 
 function TableToolbarContent({
@@ -29,8 +28,10 @@ function TableToolbarContent({
   persistSearch,
 }) {
   const stacked = layout === "stacked";
-  const hasActions = actions != null && typeof actions !== "boolean" && actions !== "";
-  const hasContent = content != null && typeof content !== "boolean" && content !== "";
+  const hasNode = (node) => node != null && typeof node !== "boolean" && node !== ""
+    && !(Array.isArray(node) && node.length === 0);
+  const hasActions = hasNode(actions);
+  const hasContent = hasNode(content);
   const search = onSearchChange && (
     <SearchArea
       current={searchTerm}
@@ -41,48 +42,72 @@ function TableToolbarContent({
     />
   );
   const reload = onReload && <ReloadBtn onReload={onReload} loading={reloadBtnLoading} />;
-  const controls = (hasActions || reload || search) && (stacked ? (
-    <Box
-      sx={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 1,
-        minWidth: 0,
-        px: 2,
-        pb: 2,
-        pt: name ? 0 : 2,
-        // A consumer action component can render nothing (e.g. for permissions).
-        "&:not(:has(> :not(:empty)))": { display: "none" },
-      }}
-    >
-      {(hasActions || reload) && (
-        <Box sx={{ ...actionStyles, flex: "0 0 auto", boxSizing: "border-box" }}>
-          {actions}
-          {reload}
-        </Box>
-      )}
-      {search && (
-        <Box sx={{ flex: "1 1 16rem", minWidth: 0 }}>
-          {search}
-        </Box>
-      )}
+  // Empty slots are hidden so a consumer component that renders nothing (for
+  // example, a permission gate) leaves no blank row, including during SSR.
+  const slotSpacing = {
+    "&:empty": { display: "none" },
+    pt: name ? 0 : 2,
+    pb: 2,
+  };
+  const actionGroup = (hasActions || reload) && (
+    <Box sx={{ ...actionStyles, flex: "0 0 auto", boxSizing: "border-box", ...slotSpacing }}>
+      {actions}
+      {reload}
     </Box>
-  ) : (
+  );
+  const legacyActionGroup = (hasActions || reload) && (
+    <Box sx={{ ...actionStyles, flex: "0 0 auto", boxSizing: "border-box" }}>
+      {actions}
+      {reload}
+    </Box>
+  );
+  const controls = stacked ? (
+    (hasActions || reload || search) && (
+      <Box
+        sx={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 1,
+          minWidth: 0,
+          px: 2,
+        }}
+      >
+        {actionGroup}
+        {search && (
+          <Box sx={{ flex: "1 1 16rem", minWidth: 0, ...slotSpacing }}>
+            {search}
+          </Box>
+        )}
+      </Box>
+    )
+  ) : (search || reload) ? (
     <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
       <Stack
         spacing={2}
         direction={{ xs: "column", md: "row" }}
         sx={{ width: "100%", alignItems: { xs: "flex-start", md: "center" } }}
       >
-        <Box sx={{ flex: "1 1 100%", ...(hasActions && actionStyles) }} id="tableTitle">
-          {actions}
-          {reload}
+        <Box sx={{ flex: "1 1 100%" }} id="tableTitle">
+          {legacyActionGroup}
         </Box>
         {search}
       </Stack>
     </Toolbar>
-  ));
+  ) : hasActions ? (
+    <Box
+      id="tableTitle"
+      sx={{
+        ...actionStyles,
+        px: { xs: 1, sm: 2 },
+        pt: name ? 0 : 2,
+        pb: 2,
+        "&:empty": { display: "none" },
+      }}
+    >
+      {actions}
+    </Box>
+  ) : null;
 
   return (
     <>
@@ -91,12 +116,12 @@ function TableToolbarContent({
         <Box
           sx={{
             mx: 2,
-            mb: 2,
             minWidth: 0,
             overflowWrap: "anywhere",
             overflowX: "auto",
-            p: "2px",
             "&:empty": { display: "none" },
+            pt: name || hasActions || reload || search ? 0 : 2,
+            pb: 2,
           }}
         >
           {content}

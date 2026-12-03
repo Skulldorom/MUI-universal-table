@@ -188,8 +188,8 @@ export default function UniversalTable({
       />
       <Paper
         sx={{
+          minWidth: 0,
           ...(subTable && { boxShadow: "none" }),
-          ...(toolbarLayout === "stacked" && { minWidth: 0 }),
         }}
       >
         <TableSelectionBanner
@@ -197,7 +197,7 @@ export default function UniversalTable({
           onSelection={handleSelection}
           selectIcon={selectIcon}
         />
-        {(toolbarLayout !== "stacked" || name) && (
+        {name && (
           <TableTitle name={name} subTable={subTable} stacked={toolbarLayout === "stacked"} />
         )}
         {showToolbar && (

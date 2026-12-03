@@ -63,7 +63,7 @@ export async function runToolbarBrowserTests(url) {
       assert.equal(await filters.evaluate((element) => element === document.activeElement), true);
       const p = await panel.boundingBox();
       assert.ok(bottom(s) <= p.y && bottom(p) <= (await table.boundingBox()).y);
-      near(p.width, f.width - 36, "expanded content fills its row");
+      near(p.width, f.width - 32, "expanded content fills its row");
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), f.width);
       await page.keyboard.press("Tab");
       assert.equal(await scope.evaluate((element) => element === document.activeElement), true);
@@ -99,10 +99,73 @@ export async function runToolbarBrowserTests(url) {
       await action.waitFor();
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.ok(await action.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
-      console.log("Oversized consumer control scrolls locally without widening the table.");
+      await narrow.getByRole("button", { name: "Advanced filters" }).click();
+      const panel = narrow.getByRole("region", { name: "Advanced filters" });
+      await panel.waitFor();
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      assert.ok(await panel.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
+      console.log("Oversized consumer controls scroll locally without widening the table.");
     } finally {
       await narrow.close();
     }
+
+    const legacy = await browser.newPage({ viewport: { width: 320, height: 900 } });
+    const legacyErrors = [];
+    legacy.on("pageerror", (error) => legacyErrors.push(error));
+    try {
+      await legacy.goto(`${url}?legacy`);
+      const title = legacy.getByRole("heading", { name: "Orders" });
+      const toolbar = legacy.locator(".MuiToolbar-root:not(.MuiTablePagination-toolbar)");
+      const search = legacy.getByRole("textbox", { name: "Search" });
+      await search.waitFor();
+      for (const control of [legacy.getByRole("button", { name: "Advanced filters" }),
+        legacy.getByRole("button", { name: "Reload", exact: true }), search]) {
+        assert.equal(await control.count(), 1);
+      }
+      const t = await title.boundingBox();
+      const toolbarBox = await toolbar.boundingBox();
+      const table = await legacy.getByRole("table", { name: "Orders" }).boundingBox();
+      assert.ok(bottom(t) <= toolbarBox.y && bottom(toolbarBox) <= table.y);
+      assert.equal(await legacy.evaluate(() => document.documentElement.scrollWidth), 320);
+      assert.equal(await legacy.locator("#fixture").evaluate((element) => element.scrollWidth), 320);
+      assert.deepEqual(legacyErrors, []);
+      console.log("Packed legacy toolbar preserves its title-above-controls layout without overflow.");
+    } finally {
+      await legacy.close();
+    }
+
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { UniversalTable } = await import("mui-universal-table");
+    const NullGate = () => null;
+    for (const toolbarLayout of ["legacy", "stacked"]) {
+      for (const [label, actions, content] of [
+        ["null slots", createElement(NullGate), createElement(NullGate)],
+        ["empty arrays", [], []],
+      ]) {
+        const markup = renderToStaticMarkup(createElement(UniversalTable, {
+          data: [{ name: "Row" }],
+          headers: [{ id: "name", label: "Name" }],
+          showPagination: false,
+          filterMode: "server",
+          toolbarLayout,
+          toolbarActions: actions,
+          toolbarContent: content,
+        }));
+        const server = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        try {
+          await server.setContent(`<!doctype html><style>body{margin:0}</style>${markup}`);
+          const [paper, tableBox] = await Promise.all([
+            server.locator(".MuiPaper-root").first().boundingBox(),
+            server.locator(".MuiTableContainer-root").boundingBox(),
+          ]);
+          near(tableBox.y, paper.y, `${toolbarLayout} SSR ${label} leave no toolbar row`);
+        } finally {
+          await server.close();
+        }
+      }
+    }
+    console.log("Server-rendered empty slots leave no blank toolbar row.");
   } finally {
     await browser.close();
   }

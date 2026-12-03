@@ -54,13 +54,14 @@ export default function FancySearch({ value, onSubmit, fullWidth }) {
       >
         <InputBase
           placeholder="Search"
-          inputProps={fullWidth ? { "aria-label": "Search" } : undefined}
-          inputRef={fullWidth ? inputRef : undefined}
+          inputProps={{ "aria-label": "Search" }}
+          inputRef={inputRef}
           value={value}
           onChange={(e) => {
             isUserTypingRef.current = true;
             onSubmit(e.target.value);
           }}
+          onFocus={() => setHover(true)}
           sx={{
             ml: 1,
             width: expanded ? "100%" : 0,
@@ -74,11 +75,11 @@ export default function FancySearch({ value, onSubmit, fullWidth }) {
         <Collapse in={Boolean(value)} orientation="horizontal" unmountOnExit>
           <Stack direction="row" spacing={0} sx={{ mr: 3, alignItems: "center" }}>
             <IconButton
-              aria-label={fullWidth ? "Clear search" : undefined}
+              aria-label="Clear search"
               onClick={() => {
                 isUserTypingRef.current = false;
                 // The clear control unmounts once the search is empty.
-                if (fullWidth) inputRef.current?.focus();
+                inputRef.current?.focus();
                 onSubmit("");
               }}
             >
@@ -89,7 +90,7 @@ export default function FancySearch({ value, onSubmit, fullWidth }) {
         </Collapse>
 
         <IconButton
-          aria-label={fullWidth ? "Submit search" : undefined}
+          aria-label="Submit search"
           onClick={fullWidth ? undefined : handleSubmit}
           type="submit"
         >
