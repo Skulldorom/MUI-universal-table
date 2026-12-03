@@ -1,20 +1,26 @@
 /* eslint-disable no-unused-vars */
 import { FC, ReactElement, ReactNode } from "react";
 
+/** Row values looked up by header and selection IDs. */
 export interface TableRowData {
   [key: string]: unknown;
 }
 
+/** Request object for legacy batch loading, not controlled server pagination. */
 export interface AsyncLoadingPayload {
+  /** Raw search text; an empty string clears the query. */
   searchTerm: string;
   direction: "asc" | "desc";
+  /** Header ID; initially empty for no sort. */
   column: string;
+  /** The configured asyncPages value, not a page index. */
   pages: number;
 }
 
 export interface PaginationModel {
-  /** Zero-based UI page index. */
+  /** Zero-based UI page index. Must be a nonnegative safe integer in server pagination. */
   page: number;
+  /** Positive safe integer in server pagination. */
   pageSize: number;
 }
 
@@ -24,45 +30,58 @@ export interface SortModel {
   direction: "asc" | "desc";
 }
 
+/** A regular column or an expandable child-table column. */
 export interface TableHeader {
+  /** Unique column ID and key into each row. */
   id: string;
   label: string;
+  /** Include the raw field value in local search. */
   searchable?: boolean;
+  /** Right-align the header cell; use cellProps.align for the body. */
   numeric?: boolean;
+  /** Format date/time for display and use timestamps for local comparison. */
   date?: boolean;
+  /** Enable server or legacy async sort requests. Omit or set false for local sorting. */
   sortable?: boolean;
+  /** Overrides regular cell contents and receives the original row. */
   component?: (rowData: TableRowData) => ReactElement;
+  /** Extra props for regular Material UI body cells. */
   cellProps?: Record<string, unknown>;
+  /** An expandable child table; every row must store an array at this header's ID. */
   subRow?: boolean;
+  /** Expand toggle color. Defaults to "secondary". */
   iconColor?: string;
   openIcon?: ReactElement;
   closeIcon?: ReactElement;
+  /** Column definitions for the child table. */
   headers?: TableHeader[];
+  /** Show the child table skeleton. */
   loading?: boolean;
+  /** Legacy child reload fallback. The built-in expandable child hides its toolbar. */
   setLoading?: (loading: boolean) => void;
-  /** Preferred callback — fires when the user clicks reload on a sub-table. */
+  /** Forwarded reload callback. The built-in expandable child hides its toolbar. */
   onReload?: () => void;
   subTitle?: string;
 }
 
 interface UniversalTableCommonProps {
-  /** Array of data objects to display */
+  /** Full client dataset, legacy batch, or the current backend page in server pagination. */
   data: TableRowData[];
-  /** Array of header configuration objects */
+  /** Column configuration. */
   headers: TableHeader[];
-  /** Table title */
+  /** Visible title and accessible table name. */
   name?: string;
-  /** Shows loading state */
+  /** Replace headers and rows with a skeleton. */
   loading?: boolean;
-  /** Fires when the user clicks the reload button */
+  /** Handle built-in reload clicks; takes precedence over setLoading. */
   onReload?: () => void;
-  /** Enable lazy loading indicator */
+  /** Show progress using currentPage and totalPages; does not initiate loading. */
   lazyloading?: boolean;
-  /** Current page for lazy loading */
+  /** Current progress label and numerator; independent of the zero-based pagination page. */
   currentPage?: number;
-  /** Total pages for lazy loading */
+  /** Positive total for the progress indicator. */
   totalPages?: number;
-  /** Loading state for reload button */
+  /** Disable the built-in reload button. */
   reloadBtnLoading?: boolean;
   /** Nested styling; hides the toolbar and pagination unless explicitly enabled. */
   subTable?: boolean;
@@ -78,26 +97,28 @@ interface UniversalTableCommonProps {
   toolbarContent?: ReactNode;
   /** Hide badges on expandable rows */
   hideBadge?: boolean;
-  /** Enable row selection */
+  /** Enable row selection. Select-all affects loaded rows in client mode or the current server page. */
   selectRows?: boolean;
-  /** Property to use as unique identifier for selection */
+  /** Property holding a stable row ID. Required at runtime when selecting server-paginated rows. */
   selectID?: string;
-  /** Custom icon for selection action */
+  /** Icon for the selection banner's bulk-action button. */
   selectIcon?: ReactElement;
-  /** Callback when rows are selected — can return void or a Promise for async batch operations */
+  /** Bulk-action button callback. Clears selection after return or promise fulfillment. */
   onSelection?: (selectedIds: unknown[]) => void | Promise<void>;
-  /** Override default page size options (e.g. [10, 25, 50]) */
+  /** Override page size choices. Server mode accepts only positive integer options. */
   pageSizeOptions?: number[];
-  /** Persist search term to sessionStorage (requires name prop) */
+  /** Search persistence flag; the current implementation does not restore or save table search. */
   persistSearch?: boolean;
 }
 
 export interface UniversalTableSyncProps extends UniversalTableCommonProps {
-  /** Function to control loading state in synchronous mode (legacy — prefer onReload) */
+  /** Legacy reload fallback, called with true. Prefer onReload. */
   setLoading?: (loading: boolean) => void;
   asyncPages?: undefined;
   paginationMode?: "client";
+  /** Defaults to paginationMode. Server sorting preserves supplied order. */
   sortingMode?: "client" | "server";
+  /** Defaults to paginationMode. Server filtering preserves supplied rows. */
   filterMode?: "client" | "server";
   /** Optional controlled server sort indicator. Empty `column` means unsorted. */
   sortModel?: SortModel;
@@ -109,16 +130,16 @@ export interface UniversalTableSyncProps extends UniversalTableCommonProps {
   /** Optional controlled server search text. */
   searchTerm?: string;
   /**
-   * Server search request, including `""` to clear. If omitted in server
-   * filtering mode, the built-in search control is hidden.
+   * Immediate server search request, including `""` to clear. If omitted in
+   * server filtering mode, built-in search is hidden.
    */
   onSearchChange?: (searchTerm: string) => void;
 }
 
 export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
-  /** Function to request async search/sort/reload data */
+  /** Handle initial, debounced search, sortable-header, and fallback reload requests. */
   setLoading: (loading: AsyncLoadingPayload) => void;
-  /** Enables async search/sort payload mode and supplies total async pages */
+  /** Positive batch size enables legacy async mode; navigation remains local. */
   asyncPages: number;
   paginationMode?: "client";
   sortingMode?: "client";
@@ -127,8 +148,9 @@ export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
 
 export interface UniversalTableServerProps extends Omit<UniversalTableSyncProps, "paginationMode">, PaginationModel {
   paginationMode: "server";
-  /** Authoritative number of matching records across all pages. */
+  /** Total matching records across all pages, a nonnegative safe integer. */
   rowCount: number;
+  /** Propose a page or size change. Size changes propose page 0. */
   onPaginationChange: (pagination: PaginationModel) => void;
 }
 

@@ -11,6 +11,7 @@ const muiVersion = process.env.MUI_CONSUMER_VERSION ?? "^9.2.0";
 const reactVersion = process.env.REACT_CONSUMER_VERSION ?? "^19.2.8";
 const reactMajor = reactVersion.match(/\d+/)[0];
 const browserTest = process.env.TOOLBAR_BROWSER === "1";
+const toolbarScreenshots = process.env.TOOLBAR_SCREENSHOTS === "1";
 
 try {
   await writeFile(
@@ -140,12 +141,19 @@ console.log("Packed package production runtime execution passed.");
       throw new Error(`Consumer production bundle contains the development JSX runtime: ${asset}`);
     }
   }
-  if (browserTest) {
+  if (browserTest || toolbarScreenshots) {
     const { preview } = await import(pathToFileURL(join(workspace, "node_modules/vite/dist/node/index.js")));
     const server = await preview({ root: workspace, preview: { host: "127.0.0.1", port: 0 } });
     try {
-      const { runToolbarBrowserTests } = await import("./toolbar-browser.mjs");
-      await runToolbarBrowserTests(`http://127.0.0.1:${server.httpServer.address().port}/`, { consumerRoot: workspace });
+      const url = `http://127.0.0.1:${server.httpServer.address().port}/`;
+      if (browserTest) {
+        const { runToolbarBrowserTests } = await import("./toolbar-browser.mjs");
+        await runToolbarBrowserTests(url, { consumerRoot: workspace });
+      }
+      if (toolbarScreenshots) {
+        const { captureToolbarScreenshots } = await import("./toolbar-screenshots.mjs");
+        await captureToolbarScreenshots(url, join(root, "docs/public/toolbar"));
+      }
     } finally {
       await server.close();
     }

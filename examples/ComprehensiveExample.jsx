@@ -1,194 +1,101 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { Button, Chip } from "@mui/material";
 import { UniversalTable } from "mui-universal-table";
-import { Button, Chip, Avatar } from "@mui/material";
-import { Person, Business } from "@mui/icons-material";
 
-// Sample data
-const sampleData = [
-  {
-    id: 1,
-    name: "John Doe",
-    email: "john.doe@company.com",
-    age: 32,
-    department: "Engineering",
-    status: "active",
-    joinDate: "2022-01-15T08:00:00Z",
-    projects: [
-      { name: "Project Alpha", role: "Lead Developer" },
-      { name: "Project Beta", role: "Backend Developer" },
-    ],
-  },
-  {
-    id: 2,
-    name: "Jane Smith",
-    email: "jane.smith@company.com",
-    age: 28,
-    department: "Design",
-    status: "active",
-    joinDate: "2022-03-20T08:00:00Z",
-    projects: [{ name: "Project Gamma", role: "UI Designer" }],
-  },
-  {
-    id: 3,
-    name: "Bob Johnson",
-    email: "bob.johnson@company.com",
-    age: 35,
-    department: "Marketing",
-    status: "inactive",
-    joinDate: "2021-11-10T08:00:00Z",
-    projects: [],
-  },
+const initialRows = [
+  { id: 101, name: "Ari Chen", status: "Active", projects: [{ name: "Docs", role: "Lead" }] },
+  { id: 102, name: "Sam Rivera", status: "Active", projects: [] },
+  { id: 103, name: "Jo Okafor", status: "Active", projects: [{ name: "Search", role: "Reviewer" }] },
 ];
 
-// Header configuration with custom components and sub-tables
 const headers = [
-  {
-    id: "name",
-    label: "Name",
-    searchable: true,
-    component: (row) => (
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Avatar sx={{ width: 32, height: 32 }}>
-          <Person />
-        </Avatar>
-        {row.name}
-      </div>
-    ),
-  },
-  {
-    id: "email",
-    label: "Email",
-    searchable: true,
-  },
-  {
-    id: "age",
-    label: "Age",
-    numeric: true,
-  },
-  {
-    id: "department",
-    label: "Department",
-    searchable: true,
-    component: (row) => (
-      <Chip
-        icon={<Business />}
-        label={row.department}
-        variant="outlined"
-        size="small"
-      />
-    ),
-  },
-  {
-    id: "status",
-    label: "Status",
-    component: (row) => (
-      <Chip
-        label={row.status}
-        color={row.status === "active" ? "success" : "default"}
-        size="small"
-      />
-    ),
-  },
-  {
-    id: "joinDate",
-    label: "Join Date",
-    date: true,
-  },
+  // Keep nested columns first so their toggle cells align with the headers.
   {
     id: "projects",
     label: "Projects",
     subRow: true,
-    headers: [
-      { id: "name", label: "Project Name", searchable: true },
-      { id: "role", label: "Role", searchable: true },
-    ],
-    subTitle: "Employee Projects",
+    subTitle: "Employee projects",
+    headers: [{ id: "name", label: "Project" }, { id: "role", label: "Role" }],
+  },
+  { id: "name", label: "Employee", searchable: true },
+  {
+    id: "status",
+    label: "Status",
+    searchable: true,
+    component: (row) => (
+      <Chip label={row.status} color={row.status === "Active" ? "success" : "default"} />
+    ),
   },
 ];
 
+const wait = () => new Promise((resolve) => setTimeout(resolve, 350));
+
 export default function ComprehensiveExample() {
+  const [rows, setRows] = useState(initialRows);
   const [loading, setLoading] = useState(false);
-  const [selectedRows, setSelectedRows] = useState([]);
-  const [status, setStatus] = useState("all");
+  const [message, setMessage] = useState("");
+  const [tableKey, setTableKey] = useState(0);
+  const pending = useRef(false);
 
-  const handleReload = () => {
+  async function archiveSelected(ids) {
+    if (pending.current) return;
+    pending.current = true;
     setLoading(true);
-    // Simulate API call
-    setTimeout(() => {
+    setMessage("");
+    try {
+      await wait(); // Replace with the batch request in a real app.
+      setRows((previous) => previous.map((row) => (
+        ids.includes(row.id) ? { ...row, status: "Archived" } : row
+      )));
+      setMessage(`Archived ${ids.length} employee records.`);
+    } catch {
+      setMessage("Archive failed. Select the rows again to retry.");
+    } finally {
+      pending.current = false;
       setLoading(false);
-    }, 2000);
-  };
+    }
+  }
 
-  const handleSelection = (selected) => {
-    setSelectedRows(selected);
-    console.log("Selected rows:", selected);
-    // You could perform bulk actions here
-  };
+  async function reload() {
+    if (pending.current) return;
+    pending.current = true;
+    setLoading(true);
+    try {
+      await wait();
+      setRows(initialRows); // Simulates reloading the initial dataset.
+      setTableKey((key) => key + 1);
+      setMessage("Restored demo data.");
+    } catch {
+      setMessage("Reload failed. Try again.");
+    } finally {
+      pending.current = false;
+      setLoading(false);
+    }
+  }
 
   return (
-    <div style={{ padding: 20 }}>
-      <h1>MUI Universal Table - Comprehensive Example</h1>
-
-      <h2>Responsive Toolbar</h2>
+    <section style={{ maxWidth: 1000, minWidth: 0 }}>
       <UniversalTable
-        data={sampleData.filter((row) => status === "all" || row.status === status)}
-        headers={headers.filter((h) => !h.subRow)}
-        name="Employee Directory"
+        key={tableKey}
+        data={rows}
+        headers={headers}
+        name="Employees"
         loading={loading}
-        onReload={handleReload}
         reloadBtnLoading={loading}
-        toolbarLayout="stacked"
-        toolbarActions={
-          <>
-            <label>
-              Status{" "}
-              <select value={status} onChange={(event) => setStatus(event.target.value)}>
-                <option value="all">All</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </label>
-            <Button onClick={() => setStatus("all")} disabled={status === "all"}>
-              Reset filter
-            </Button>
-          </>
-        }
-      />
-
-      <h2>Table with Row Selection</h2>
-      <UniversalTable
-        data={sampleData}
-        headers={headers}
-        name="Employees with Selection"
-        loading={loading}
-        setLoading={handleReload}
-        selectRows={true}
+        onReload={reload}
+        selectRows
         selectID="id"
-        onSelection={handleSelection}
+        selectIcon={<span style={{ fontSize: "1rem" }}>Archive selected</span>}
+        onSelection={archiveSelected}
+        pageSizeOptions={[2, 5, 10]}
+        toolbarLayout="stacked"
+        toolbarActions={(
+          <Button disabled={loading} onClick={() => setTableKey((key) => key + 1)}>
+            Reset table controls
+          </Button>
+        )}
       />
-
-      <h2>Table with Sub-tables</h2>
-      <UniversalTable
-        data={sampleData}
-        headers={headers}
-        name="Employees with Projects"
-        loading={loading}
-        setLoading={handleReload}
-      />
-
-      {selectedRows.length > 0 && (
-        <div
-          style={{
-            marginTop: 20,
-            padding: 16,
-            backgroundColor: "#f5f5f5",
-            borderRadius: 4,
-          }}
-        >
-          <h3>Selected Employee IDs:</h3>
-          <p>{selectedRows.join(", ")}</p>
-        </div>
-      )}
-    </div>
+      <p role="status">{message}</p>
+    </section>
   );
 }

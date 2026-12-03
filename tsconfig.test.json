@@ -7,6 +7,6 @@
     "types": ["react", "react-dom"],
     "skipLibCheck": true
   },
-  "include": ["src/index.d.ts", "test/types/**/*.tsx"],
+  "include": ["src/index.d.ts", "test/types/**/*.tsx", "examples/**/*.tsx"],
   "exclude": ["node_modules", "dist"]
 }

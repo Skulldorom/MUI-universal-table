@@ -1,24 +1,62 @@
-# Table Toolbar
+# Responsive table toolbar
 
-`toolbarLayout="stacked"` places the existing `name` above the controls. Consumer actions come first, then the built-in reload button, then search. Search grows to use the remaining width. When the table container is too narrow for the actions and search to share a row, search moves to a full-width row. Actions can wrap inside their group. This also works inside a narrow sidebar on a wide screen. The table and its pagination retain their existing horizontal scrolling.
-
-## Basic stacked toolbar
+Use `toolbarLayout="stacked"` to put a full-width title above controls that adapt to the **table container**, not the viewport. Omit the prop to keep the original `"legacy"` layout.
 
 ```jsx
 <UniversalTable name="Orders" data={rows} headers={headers} toolbarLayout="stacked" />
 ```
 
-## Buttons, dropdowns, and an advanced filter panel
+## Layouts and containers
 
-`toolbarActions` and `toolbarContent` accept React nodes. Use a fragment to let independent controls wrap, or supply your own grouped component. If a group manages its own layout, make it responsive too. Slots become locally scrollable only while their in-flow content is intrinsically wider than the available space, so ordinary controls are never wrapped in a clipping container. Intrinsic changes such as delayed images or font swaps are remeasured, and containment turns off again when content fits. A genuinely oversized slot still clips non-portalled overlays, so use MUI's default portalled `Menu`, `Popover`, or `Tooltip`, or constrain that control's width.
+### Stacked
+
+The `name` title comes first. Below it, `toolbarActions` comes before the built-in reload button. Search stays expanded and grows to fill the remaining width. If the action group and search no longer fit side by side, search moves to a full-width line, and the actions can wrap within their group. `toolbarContent` sits on a separate line below the controls and above the table.
+
+**Desktop.** Actions, reload, and search share one line.
+
+![Stacked Orders toolbar on desktop: Advanced filters, Scope, and Reload sit beside a wide search field under the title.](/toolbar/stacked-desktop.webp)
+
+**Mobile.** Search takes the full line below the wrapping actions. The table and pagination keep their own horizontal scrolling.
+
+![Stacked Orders toolbar at a 390-pixel viewport: the custom controls wrap and search fills its own line below Reload.](/toolbar/stacked-mobile.webp)
+
+**Narrow container on desktop.** A 340-pixel sidebar in a 1280-pixel viewport behaves like a narrow table. The available **container** width determines when controls wrap; there is no fixed screen breakpoint for stacked mode. In a flex or grid parent, let the table's containing item shrink (for example, set `minWidth: 0` on the item).
+
+![Orders in a 340-pixel container on a wide desktop viewport: search wraps under the buttons even with unused space to the right.](/toolbar/narrow-container.webp)
+
+### Legacy
+
+The original Material UI toolbar keeps its viewport-based layout: built-in controls sit on the same line on desktop and stack at smaller breakpoints. Empty search is compact until hovered or focused; entering text keeps it expanded. Both custom slots also work in legacy: actions go before reload, and content goes below the controls. Existing code with no toolbar layout or slot props keeps the original rendering and spacing.
+
+![Original desktop Orders toolbar with no new props: Reload is on the left and the compact search control is on the right.](/toolbar/legacy-desktop.webp)
+
+## Title, slots, and visibility
+
+| Prop | Behavior |
+| --- | --- |
+| [`name`](./props#name) | Optional table title and accessible name. It remains visible even when controls are hidden. Top-level tables use an `h5`; `subTable` uses an `h6`. Omit `name` to omit the heading. |
+| [`toolbarLayout`](./props#toolbarlayout) | `"legacy"` by default; set to `"stacked"` for container-responsive controls and always-expanded search. |
+| [`toolbarActions`](./props#toolbaractions) | React node placed before reload in either layout. Supply buttons, dropdown triggers, or other inline controls. |
+| [`toolbarContent`](./props#toolbarcontent) | React node placed below the controls in either layout. Use it for an expanded filter panel, help text, or other additional content. |
+| [`showToolbar`](./props#showtoolbar) | Hides both slots, reload, and search when `false`. The selection banner and title are independent. Defaults to `true` for top-level tables and `false` for `subTable`. |
+| [`showPagination`](./props#showpagination) | Controls the pagination footer independently of the toolbar. |
+
+Either slot can render without search or reload. An absent or empty slot adds no visible row, and no controls means no toolbar row. Return `null` for a collapsed panel or an unavailable action. To keep custom controls visible when `showToolbar={false}`, render them outside the table.
+
+- **Search:** Available in client filtering and legacy async mode. In server filtering (`filterMode="server"`, the default with server pagination), pass `onSearchChange` to show it. Pass `searchTerm` as well to control the displayed value. Update that value immediately, even if requests are debounced. [`persistSearch`](./props#persistsearch) does not currently restore or save search text; manage persistence in the application.
+- **Reload:** Available with `onReload` or the legacy `setLoading` callback. `onReload` takes precedence. `reloadBtnLoading` disables the button independently of `loading`, which controls the table body's skeleton. Neither flag manages requests or disables consumer controls.
+
+## Custom buttons, dropdowns, and panels
+
+Use a fragment to let separate controls wrap, or supply a custom group with its own responsive layout. The application owns action permissions, callbacks, labels, and filter state. The example below keeps filter state in the caller and renders the panel only when expanded. It uses React's `useId` (React 18+) so multiple tables can have independent panel IDs; on React 17 pass a unique ID from the parent instead.
 
 ```jsx
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@mui/material";
 import { UniversalTable } from "mui-universal-table";
 
 function OrdersTable({ rows, headers, reload, exportRows }) {
-  const [panelId] = useState("advanced-filters");
+  const panelId = useId();
   const [expanded, setExpanded] = useState(false);
   const [status, setStatus] = useState("all");
   const [reference, setReference] = useState("");
@@ -65,18 +103,25 @@ function OrdersTable({ rows, headers, reload, exportRows }) {
 }
 ```
 
-Return `null` for collapsed content to leave no visible panel row. The library does not manage slot state, permissions, callbacks, or labels.
+![Expanded Advanced filters panel with a labeled Reference input below the toolbar controls and above the Orders table.](/toolbar/advanced-expanded.webp)
 
-## Controlled server-side pagination
+### Overflow and portalled menus
 
-Let the application own the query and supply the current page of rows and the total count. For example, `useOrders` below represents the application's data hook. Reset the page in the consumer when search or a custom filter changes.
+Ordinary slots are not clipped. If in-flow content genuinely exceeds the available width, only the affected slot becomes horizontally scrollable rather than widening the page. The slot stops scrolling when its content fits again. Prefer flexible sizing for custom groups and inputs so they can wrap or shrink.
+
+A scrollable slot can clip an inline popup. Use MUI's default portal behavior for `Menu`, `Popover`, or `Tooltip` (do not disable the portal if the popup must escape the slot). The trigger belongs in `toolbarActions`; anchor the menu to that trigger and keep its open state in the consumer.
+
+![Open MUI menu floating over the Orders table below its toolbar trigger, with the Portalled menu item visible.](/toolbar/dropdown-open.webp)
+
+## Controlled server integration
+
+The toolbar works with the same [controlled server props](./controlled-server) as the legacy layout. The caller owns the query, supplies the fetched page of rows and the total match count, and resets the zero-based page when search or a custom filter changes. `onPaginationChange` updates the requested page and size; the table does not fetch data or reset the server query for custom actions.
 
 ```jsx
 import { useState } from "react";
 import { Button } from "@mui/material";
 import { UniversalTable } from "mui-universal-table";
-// Application-owned hook: returns the current page, total count, and loader.
-import { useOrders } from "./useOrders";
+import { useOrders } from "./useOrders"; // Application-owned data hook.
 
 function ServerOrders({ headers, exportOrders }) {
   const [query, setQuery] = useState({ page: 0, pageSize: 25, searchTerm: "", status: "all" });
@@ -94,16 +139,23 @@ function ServerOrders({ headers, exportOrders }) {
       rowCount={total}
       onPaginationChange={(pagination) => setQuery((previous) => ({ ...previous, ...pagination }))}
       searchTerm={query.searchTerm}
-      onSearchChange={(searchTerm) => setQuery((previous) => ({ ...previous, searchTerm, page: 0 }))}
+      onSearchChange={(searchTerm) => setQuery((previous) => (
+        searchTerm === previous.searchTerm ? previous : { ...previous, searchTerm, page: 0 }
+      ))}
       onReload={reload}
       reloadBtnLoading={loading}
       toolbarLayout="stacked"
       toolbarActions={
         <>
           <Button onClick={() => exportOrders(query)}>Export</Button>
-          <Button aria-pressed={query.status === "open"} onClick={() => setQuery((previous) => ({
-            ...previous, status: previous.status === "open" ? "all" : "open", page: 0,
-          }))}>Open only</Button>
+          <Button
+            aria-pressed={query.status === "open"}
+            onClick={() => setQuery((previous) => ({
+              ...previous, status: previous.status === "open" ? "all" : "open", page: 0,
+            }))}
+          >
+            Open only
+          </Button>
         </>
       }
     />
@@ -111,18 +163,13 @@ function ServerOrders({ headers, exportOrders }) {
 }
 ```
 
-## Visibility and legacy compatibility
+## Compatibility and screenshots
 
-- Omit `toolbarLayout`, or set it to `"legacy"`, to keep the original layout. Both slots also work in legacy mode, before reload and below the controls respectively.
-- `showToolbar={false}` hides search, reload, and both slots, but not the title or selection banner. To use controls outside the table, render them separately.
-- `showToolbar` defaults to `true` for top-level tables and `false` for `subTable`. Overriding it does not change `showPagination`.
-- Search remains available for client filtering and legacy async loading. In server filtering mode it requires `onSearchChange`. Reload requires `onReload` or the legacy `setLoading` callback. Slots work even when neither built-in control is available.
-- In stacked mode, missing titles and controls leave no visible row. No title or controls are duplicated when enabling the layout. Legacy slots that render nothing also leave no blank toolbar row.
-- When no search, reload, or custom slot is available, no toolbar row is rendered in either layout. A title still renders independently.
-- CI tests the packed package and Chromium layout at MUI 5/React 17, MUI 6/React 18, and MUI 7 and 9 with React 19. Material UI intentionally skipped v8 to align its numbering with MUI X v9, so no `8.x` release exists on npm. The peer ranges therefore accept `^5`, `^6`, `^7`, and `^9` only.
-- Consumers that do not use `toolbarLayout`, `toolbarActions`, or `toolbarContent` keep the original toolbar rendering, including its title, reload, search, and spacing. Overflow containment is only added for custom slots.
+The layout and slots are opt-in. Leaving them out does not change client filtering, legacy async loading, server pagination, or the selection banner. CI builds the packed library and tests Chromium layout with MUI 5/React 17, MUI 6/React 18, and MUI 7 and 9/React 19. Material UI skipped version 8, so the package peer ranges accept `^5`, `^6`, `^7`, and `^9`.
 
-```jsx
-// Existing consumers can keep using the table without any new props.
-<UniversalTable name="Orders" data={rows} headers={headers} onReload={reload} />
+To regenerate the screenshots from the packed package and the browser-test fixture, run from the repository root after installing dependencies:
+
+```sh
+npx playwright install chromium
+TOOLBAR_SCREENSHOTS=1 npm run test:consumer
 ```

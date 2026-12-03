@@ -5,13 +5,16 @@ export default defineConfig({
   description: 'Documentation for the Material UI universal table component',
   lang: 'en-US',
   base: '/MUI-universal-table/',
+  srcExclude: ['README.md'],
   head: [
     ['link', { rel: 'icon', type: 'image/x-icon', href: '/MUI-universal-table/favicon.ico' }],
   ],
   themeConfig: {
     logo: '/logo.svg',
     nav: [
-      { text: 'Docs', link: '/docs/intro' },
+      { text: 'Guide', link: '/docs/getting-started' },
+      { text: 'API', link: '/docs/props' },
+      { text: 'npm', link: 'https://www.npmjs.com/package/mui-universal-table' },
       { text: 'Sponsor', link: 'https://ko-fi.com/skulldorom' },
     ],
     sidebar: [
@@ -20,11 +23,12 @@ export default defineConfig({
         items: [
           { text: 'Introduction', link: '/docs/intro' },
           { text: 'Getting Started', link: '/docs/getting-started' },
-          { text: 'Advanced Usage', link: '/docs/advanced-usage' },
-          { text: 'Table Toolbar', link: '/docs/toolbar' },
+          { text: 'Data Loading Modes', link: '/docs/data-loading' },
           { text: 'Controlled Server-side Tables', link: '/docs/controlled-server' },
-          { text: 'Legacy Async Usage', link: '/docs/async-usage' },
-          { text: 'Props Reference', link: '/docs/props' },
+          { text: 'Responsive Toolbar', link: '/docs/toolbar' },
+          { text: 'Advanced Usage', link: '/docs/advanced-usage' },
+          { text: 'Legacy Async and Progress', link: '/docs/async-usage' },
+          { text: 'API Reference', link: '/docs/props' },
         ],
       },
     ],
