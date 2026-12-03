@@ -10,7 +10,7 @@
 
 ### `headers`
 
-`TableHeader[]` · required. Defines columns by their `id` and `label`. See [`TableHeader`](#tableheader) for search, sort, formatting, and expandable row configuration. Put expandable headers first to match the body's toggle cells, which are rendered before regular cells.
+`TableHeader[]` · required. Defines columns by their `id` and `label`. See [`TableHeader`](#tableheader) for search, sort, formatting, and expandable row configuration. Ordinary cells and expandable toggles follow the supplied heading order.
 
 ### `name`
 
@@ -102,7 +102,7 @@
 
 ### `persistSearch`
 
-`boolean` · optional. The current implementation does **not** restore or save the table's search text. Manage persistence externally with `searchTerm` and `onSearchChange` in server filtering.
+`boolean` · default `false`. With a nonempty `name`, client and legacy async search restore after hydration and save edits and clears to browser session storage (`searchVal:${name}`). Changing the active storage key starts a new local query and restores that key if available. If storage is blocked, search still works in memory. Server filtering never uses this storage; manage persistence with `searchTerm` and `onSearchChange` in the parent.
 
 ### `showToolbar`
 
@@ -134,7 +134,7 @@
 
 ### `selectID`
 
-`string` · required at runtime if `selectRows` is enabled with server pagination. Names a property containing a stable, unique string or numeric ID. Also used as the React row key when supplied. Client mode falls back to positional IDs if omitted; supply stable IDs for reliable selection across sorting or pagination.
+`string` · required at runtime if `selectRows` is enabled with server pagination. Names a property containing a stable, unique string or numeric ID. Used for selection and React row identity. Without it, client callbacks receive zero-based indices into the supplied `data` array, unaffected by filtering, sorting, or pagination. Replacing that array clears fallback selection. With stable explicit IDs, a client refresh retains selections still present in the supplied data and drops removed IDs. Server pagination retains IDs across pages.
 
 ### `selectIcon`
 
@@ -142,7 +142,7 @@
 
 ### `onSelection`
 
-`(selectedIds: unknown[]) => void | Promise<void>` · optional. Runs when the selection banner's bulk-action button is clicked, not for each checkbox change. Selection clears after a synchronous return or fulfillment of the returned promise. Handle errors and pending actions in the application. Without this callback, clicking the bulk-action button leaves the selection unchanged.
+`(selectedIds: unknown[]) => void | Promise<void>` · optional. Runs when the selection banner's bulk-action button is clicked, not for each checkbox change. A synchronous return or promise fulfillment clears the selection only if it has not changed since submission. A rejected promise leaves it available for retry. Handle error feedback and pending actions in the application. Without this callback, clicking the bulk-action button leaves the selection unchanged.
 
 ## `TableRowData`
 

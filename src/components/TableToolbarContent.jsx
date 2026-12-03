@@ -172,7 +172,6 @@ function TableToolbarContent({
   searchTerm,
   onSearchChange,
   name,
-  persistSearch,
 }) {
   const stacked = layout === "stacked";
   const hasNode = (node) => node != null && typeof node !== "boolean" && node !== ""
@@ -183,8 +182,6 @@ function TableToolbarContent({
     <SearchArea
       current={searchTerm}
       setFinalVal={onSearchChange}
-      searchName={name}
-      persistSearch={persistSearch}
       fullWidth={stacked}
     />
   );
@@ -315,7 +312,6 @@ TableToolbarContent.propTypes = {
   searchTerm: PropTypes.string,
   onSearchChange: PropTypes.func,
   name: PropTypes.string,
-  persistSearch: PropTypes.bool,
 };
 
 export default TableToolbarContent;

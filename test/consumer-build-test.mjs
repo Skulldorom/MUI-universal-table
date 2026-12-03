@@ -50,15 +50,18 @@ try {
   );
   await mkdir(sourceDirectory);
   await copyFile(join(root, "test/fixtures/toolbar.jsx"), join(sourceDirectory, "Toolbar.jsx"));
+  await copyFile(join(root, "test/fixtures/runtime.jsx"), join(sourceDirectory, "Runtime.jsx"));
   await writeFile(join(sourceDirectory, "main.jsx"), `import React from "react";
 import Orders from "./Toolbar.jsx";
+import Runtime from "./Runtime.jsx";
 ${reactMajor === "17" ? 'import { render } from "react-dom";' : 'import { createRoot } from "react-dom/client";'}
 const root = document.getElementById("root");
 document.body.style.margin = "0";
 if (location.search.includes("noresize")) {
   delete window.ResizeObserver;
 }
-${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<Orders />);'}
+const App = location.search.includes("runtime") ? Runtime : Orders;
+${reactMajor === "17" ? 'render(<App />, root);' : 'createRoot(root).render(<App />);'}
 `);
 
   const tarball = join(workspace, "mui-universal-table.tgz");
@@ -123,7 +126,14 @@ const markup = renderToStaticMarkup(
 if (!markup.includes("Later order") || !markup.includes("6–7 of 7")) {
   throw new Error("Packed UniversalTable did not render the controlled page and total");
 }
-console.log("Packed package production runtime execution passed.");
+const localMarkup = renderToStaticMarkup(React.createElement(UniversalTable, {
+  name: "Persisted", persistSearch: true, selectRows: true,
+  data: [{ name: "SSR row" }], headers: [{ id: "name", label: "Name", searchable: true }],
+}));
+if (!localMarkup.includes("SSR row") || !localMarkup.includes("Select row 1")) {
+  throw new Error("A named persisted table must render safely without browser storage");
+}
+console.log("Packed package production runtime execution and persistence SSR passed.");
 `,
     ],
     { cwd: workspace, env: { ...process.env, NODE_ENV: "production" }, stdio: "inherit" },
@@ -149,6 +159,8 @@ console.log("Packed package production runtime execution passed.");
       if (browserTest) {
         const { runToolbarBrowserTests } = await import("./toolbar-browser.mjs");
         await runToolbarBrowserTests(url, { consumerRoot: workspace });
+        const { runRuntimeBrowserTests } = await import("./runtime-browser.mjs");
+        await runRuntimeBrowserTests(url);
       }
       if (toolbarScreenshots) {
         const { captureToolbarScreenshots } = await import("./toolbar-screenshots.mjs");

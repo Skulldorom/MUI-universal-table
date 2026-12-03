@@ -554,9 +554,7 @@ test("data rows are not tabbable when selectRows is disabled", () => {
     />,
   );
 
-  const rows = document.querySelectorAll('[role="row"]');
-  // rows[0] = header, rows[1] = first data row
-  const dataRow = rows[1];
+  const [, dataRow] = screen.getAllByRole("row");
   expect(dataRow.getAttribute("tabindex")).toBe("-1");
 });
 

@@ -35,7 +35,7 @@ type AsyncLoadingPayload = {
 
 | Trigger | Behavior |
 | --- | --- |
-| Initial load | One callback per mount after async mode first becomes active. Initially `searchTerm` and `column` are empty and `direction` is `"asc"`. An empty `column` means no requested sort. |
+| Initial load | One callback when legacy mode becomes active and when the batch size or persistence key changes. With a named table and `persistSearch`, the initial callback waits for session storage and uses the restored term. Otherwise the initial term is empty. The first column is empty (no requested sort) and direction is `"asc"`. |
 | Search input, submit, or clear | Updates input immediately and calls back after a 500 ms debounce. Clear sends `searchTerm: ""`. The table does not filter the supplied rows, regardless of `searchable` header settings. |
 | Click a non-expandable header with `sortable: true` | Immediately requests a sort and leaves the returned row order intact for that header. The requested direction flips the previous direction, including on switches between columns. The first API sort from the default state requests `"desc"`. |
 | Click a non-expandable header without `sortable: true` | Sorts the loaded batch locally and makes no request. This updates the same column and direction later used in search and fallback reload payloads. |
@@ -45,7 +45,9 @@ type AsyncLoadingPayload = {
 
 ## Handle result and request state
 
-The table does not await callbacks, abort fetches, surface errors, or protect against out-of-order responses. Implement these in your application. In particular, an already scheduled search callback can still fire after an immediate reload or API sort; if this behavior is unsuitable, manage search and sort with [controlled server modes](./controlled-server).
+An immediate API sort or fallback reload uses the current search text and supersedes an undispatched search. A custom `onReload()` does not itself cancel a pending search because it receives no query. Replacing `setLoading` with another function keeps the original debounce deadline and dispatches through the latest committed callback; it does not trigger another initial load. Removing the callback, leaving legacy mode, unmounting, or changing the batch size or search persistence key cancels pending work.
+
+The table does not await callbacks, abort fetches already started by your code, surface errors, or protect against out-of-order responses. Handle those in your application.
 
 The example below assumes `api.getUsers` accepts the request payload plus an `AbortSignal` and returns `{ rows }`.
 

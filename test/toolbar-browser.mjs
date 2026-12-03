@@ -36,7 +36,12 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       const searchField = page.locator("form > .MuiPaper-root").filter({ has: search });
       const table = page.getByRole("table", { name: "Orders" });
       const fixture = page.locator("#fixture");
-      await search.waitFor();
+      try {
+        await search.waitFor();
+      } catch (error) {
+        if (errors.length) throw new AggregateError(errors, "Toolbar fixture failed to render");
+        throw error;
+      }
       for (const control of [title, filters, scope, reload, search]) assert.equal(await control.count(), 1);
       assert.equal(await page.getByRole("region", { name: "Advanced filters" }).count(), 0);
       const [t, a, r, s, input, f] = await Promise.all(

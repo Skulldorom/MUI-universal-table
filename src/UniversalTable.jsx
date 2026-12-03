@@ -3,11 +3,15 @@ import PropTypes from "prop-types";
 import { Paper } from "@mui/material";
 import LazyLoadingIndicator from "./components/LazyLoadingIndicator";
 import useSearchableRows from "./hooks/useSearchableRows";
+import useLegacyLoading from "./hooks/useLegacyLoading";
 import useSelectableRows from "./hooks/useSelectableRows";
 import TableSelectionBanner from "./components/TableSelectionBanner";
 import TableTitle from "./components/TableTitle";
 import TableToolbarContent from "./components/TableToolbarContent";
 import EnhancedTable from "./components/EnhancedTable";
+import { getRowEntries } from "./utils/tableUtils";
+
+const EMPTY_HEADERS = [];
 
 export default function UniversalTable({
   loading,
@@ -73,20 +77,29 @@ export default function UniversalTable({
     throw new Error("UniversalTable: server pagination requires selectID when selecting rows.");
   }
 
-  const debounceRef = React.useRef(null);
-  const hasLoadedInitialAsyncPageRef = React.useRef(false);
-
-  const head = headers || [];
-  const { rows, searchTerm, setSearchTerm } = useSearchableRows(
-    data,
+  const storageKey = persistSearch && name && !serverFiltering ? `searchVal:${name}` : undefined;
+  const head = headers || EMPTY_HEADERS;
+  // Fallback keys belong to a source-array generation, never to a rendered
+  // slot. Changing the source invalidates index-based selection and row state.
+  const [source, setSource] = React.useState(() => ({ data, generation: 0 }));
+  const generation = source.generation + Number(source.data !== data);
+  if (source.data !== data) setSource({ data, generation });
+  const entries = React.useMemo(() => getRowEntries(data, selectID, generation), [data, selectID, generation]);
+  const selectionScope = JSON.stringify([selectRows, selectID, serverPagination, selectID ? null : generation]);
+  const { rows, searchTerm, setSearchTerm, ready } = useSearchableRows(
+    entries,
     head,
     async || serverFiltering,
     serverFiltering ? controlledSearchTerm : undefined,
+    storageKey,
   );
   const [localOrder, setLocalOrder] = React.useState("asc");
   const [localOrderBy, setLocalOrderBy] = React.useState("");
   const order = (serverSorting && sortModel?.direction) || localOrder;
   const orderBy = serverSorting && sortModel ? sortModel.column : localOrderBy;
+  const legacy = useLegacyLoading({
+    pages: async ? asyncPages : undefined, setLoading, searchTerm, order, orderBy, ready, storageKey,
+  });
   const handleServerSort = (column) => {
     const direction = orderBy === column && order === "asc" ? "desc" : "asc";
     if (!sortModel) {
@@ -98,8 +111,9 @@ export default function UniversalTable({
   const { selected, clearSelection, handleSelectAllClick, handleClick } =
     useSelectableRows({
       rows,
+      clientSource: selectRows && selectID && !serverPagination ? entries : null,
       selectRows,
-      selectID,
+      scope: selectionScope,
       pageScoped: serverPagination,
     });
 
@@ -111,17 +125,21 @@ export default function UniversalTable({
     [clearSelection, setSearchTerm],
   );
 
+  const selectionActionRef = React.useRef(0);
   const handleSelection = React.useCallback(
     (selectedIds) => {
-      if (typeof onSelection !== "function") {
+      if (typeof onSelection !== "function" || !selectedIds.length) return;
+      const action = ++selectionActionRef.current;
+      const complete = () => {
+        if (action === selectionActionRef.current) clearSelection(selectedIds);
+      };
+      const result = onSelection([...selectedIds]);
+      if (typeof result?.then === "function") {
+        // A rejection leaves the selection available for retry.
+        Promise.resolve(result).then(complete, () => {});
         return;
       }
-      const result = onSelection(selectedIds);
-      if (result instanceof Promise) {
-        result.then(() => clearSelection());
-        return;
-      }
-      clearSelection();
+      complete();
     },
     [onSelection, clearSelection],
   );
@@ -133,52 +151,22 @@ export default function UniversalTable({
       onSearchChange?.(searchValue);
     } else if (async) {
       setSearchTerm(searchValue);
-      clearTimeout(debounceRef.current);
-
-      debounceRef.current = setTimeout(() => {
-        setLoading({
-          searchTerm: searchValue,
-          direction: order,
-          column: orderBy,
-          pages: asyncPages,
-        });
-      }, 500);
+      legacy.scheduleSearch(searchValue);
     } else {
       handleSearchChange(searchValue);
     }
   };
 
-  React.useEffect(() => {
-    return () => clearTimeout(debounceRef.current);
-  }, []);
-
-  React.useEffect(() => {
-    if (!async || hasLoadedInitialAsyncPageRef.current) {
-      return;
-    }
-
-    hasLoadedInitialAsyncPageRef.current = true;
-    setLoading({
-      searchTerm,
-      direction: order,
-      column: orderBy,
-      pages: asyncPages,
-    });
-  }, [async, asyncPages, order, orderBy, searchTerm, setLoading]);
-
-  const handleReload = React.useCallback(() => {
+  const handleReload = () => {
     if (typeof onReload === "function") {
+      // Custom reload has no payload; it does not consume a pending search.
       onReload();
-      return;
+    } else if (async) {
+      legacy.request({ searchTerm, direction: order, column: orderBy, pages: asyncPages });
+    } else {
+      setLoading?.(true);
     }
-    if (typeof setLoading === "function") {
-      setLoading(
-        async
-          ? { searchTerm, direction: order, column: orderBy, pages: asyncPages }
-          : true,
-      );
-    }
-  }, [async, onReload, setLoading, searchTerm, order, orderBy, asyncPages]);
+  };
 
   return (
     <>
@@ -211,7 +199,6 @@ export default function UniversalTable({
             searchTerm={searchTerm}
             onSearchChange={canSearch ? handleSearch : undefined}
             name={name}
-            persistSearch={persistSearch}
           />
         )}
         <EnhancedTable
@@ -231,10 +218,9 @@ export default function UniversalTable({
           handleSelectAllClick={handleSelectAllClick}
           handleClick={handleClick}
           selected={selected}
-          selectID={selectID}
           pageSizeOptions={pageSizeOptions}
           name={name}
-          setLoading={setLoading}
+          requestLegacyLoad={legacy.request}
           order={order}
           orderBy={orderBy}
           setOrder={setLocalOrder}

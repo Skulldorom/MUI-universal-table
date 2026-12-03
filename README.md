@@ -61,7 +61,7 @@ export default function SimpleExample() {
 | Maintain an existing `asyncPages` integration or show progress | [Legacy async and progress](https://skulldorom.github.io/MUI-universal-table/docs/async-usage.html) |
 | Look up defaults, callback payloads, or exported types | [API reference](https://skulldorom.github.io/MUI-universal-table/docs/props.html) |
 
-`persistSearch` is accepted for compatibility but does not persist search text. For app-owned search, see the [controlled server-side guide](https://skulldorom.github.io/MUI-universal-table/docs/controlled-server.html).
+Enable `persistSearch` and supply a `name` to restore client or legacy async search from browser session storage. Server filtering remains app-owned; see the [controlled server-side guide](https://skulldorom.github.io/MUI-universal-table/docs/controlled-server.html).
 
 ## Examples and contributing
 

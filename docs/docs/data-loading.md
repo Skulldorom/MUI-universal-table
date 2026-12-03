@@ -11,4 +11,6 @@ For client mode, use `onReload` if the application can refresh the full dataset.
 
 ## Responsibility boundaries
 
-The table renders controls and rows. It has no built-in network client, cache, retry policy, or data-fetching state machine. The application fetches data, handles loading and errors, decides whether to retain old rows during a request, and supplies empty-state messages. In server mode, it also validates and corrects page state when a response shrinks the result set.
+The table renders controls and rows. It has no built-in network client, cache, retry policy, or data-fetching state machine. The application fetches data, handles loading and errors, decides whether to retain old rows during a request, and supplies empty-state messages. Client and legacy batch tables clamp to a valid local page when data shrinks, preserving page size. With controlled server pagination, the application must correct the query and supply the matching rows; the table only clamps the displayed footer.
+
+Named client and legacy batch tables can opt into session search persistence with `persistSearch`. It restores a local filter or supplies the initial legacy request term; it never changes a server filtering query.

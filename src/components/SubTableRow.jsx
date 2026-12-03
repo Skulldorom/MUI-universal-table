@@ -10,6 +10,7 @@ import {
   Tooltip,
 } from "@mui/material";
 import { AddCircle, RemoveCircle } from "@mui/icons-material";
+import { visuallyHidden } from "../utils/tableUtils";
 
 /**
  * Lazily import UniversalTable to statically break the circular dependency:
@@ -23,22 +24,25 @@ const UniversalTable = React.lazy(() => import("../UniversalTable"));
 // ---------------------------------------------------------------------------
 
 export function SubRowToggleCell({ header, isOpen, onToggle, rowValues, hideBadge }) {
+  const childCount = rowValues[header.id].length;
   return (
     <TableCell>
-      <Tooltip title={isOpen ? `Hide ${header.id}` : `Show ${header.id}`}>
+      <Tooltip title={isOpen ? `Hide ${header.id}` : `Show ${header.id}`} describeChild>
         <Box>
           <IconButton
-            aria-label={isOpen ? `Hide ${header.id}` : `Show ${header.id}`}
             aria-expanded={isOpen}
             onClick={(event) => {
               event.stopPropagation();
               onToggle();
             }}
-            disabled={rowValues[header.id].length === 0}
+            disabled={childCount === 0}
             color={header.iconColor || "secondary"}
           >
+            <Box component="span" sx={visuallyHidden}>
+              {isOpen ? `Hide ${header.id}` : `Show ${header.id}`}
+            </Box>
             <Badge
-              badgeContent={rowValues[header.id].length}
+              badgeContent={childCount}
               invisible={hideBadge}
               anchorOrigin={{
                 vertical: "bottom",

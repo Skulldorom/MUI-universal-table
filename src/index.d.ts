@@ -99,15 +99,15 @@ interface UniversalTableCommonProps {
   hideBadge?: boolean;
   /** Enable row selection. Select-all affects loaded rows in client mode or the current server page. */
   selectRows?: boolean;
-  /** Property holding a stable row ID. Required at runtime when selecting server-paginated rows. */
+  /** Stable row ID property; required for selectable server pages. Client fallback IDs are source indices and reset on data replacement. Explicit client IDs are retained only while present in the data. */
   selectID?: string;
   /** Icon for the selection banner's bulk-action button. */
   selectIcon?: ReactElement;
-  /** Bulk-action button callback. Clears selection after return or promise fulfillment. */
+  /** Bulk-action callback. Successful completion clears only the unchanged selection; rejection preserves it for retry. */
   onSelection?: (selectedIds: unknown[]) => void | Promise<void>;
   /** Override page size choices. Server mode accepts only positive integer options. */
   pageSizeOptions?: number[];
-  /** Search persistence flag; the current implementation does not restore or save table search. */
+  /** Restore and save the named table's local search in session storage. Applies to client filtering and legacy async, not server filtering. */
   persistSearch?: boolean;
 }
 
@@ -137,7 +137,7 @@ export interface UniversalTableSyncProps extends UniversalTableCommonProps {
 }
 
 export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
-  /** Handle initial, debounced search, sortable-header, and fallback reload requests. */
+  /** Handle legacy batch requests. A pending search keeps its deadline and uses the latest committed callback, unless the callback is removed or the request is superseded. */
   setLoading: (loading: AsyncLoadingPayload) => void;
   /** Positive batch size enables legacy async mode; navigation remains local. */
   asyncPages: number;
