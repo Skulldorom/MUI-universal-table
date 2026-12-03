@@ -9,7 +9,11 @@ export default defineConfig({
   head: [
     ['link', { rel: 'icon', type: 'image/x-icon', href: '/MUI-universal-table/favicon.ico' }],
   ],
+  markdown: {
+    theme: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+  },
   themeConfig: {
+    notFound: { linkLabel: 'Take me home' },
     logo: '/logo.svg',
     nav: [
       { text: 'Guide', link: '/docs/getting-started' },

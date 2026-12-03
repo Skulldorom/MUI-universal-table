@@ -31,8 +31,8 @@ Render this component in your React app. Both named and default imports of `Univ
 
 ### Defaults
 
-- **Search:** The top-level toolbar includes search. Only columns marked `searchable: true` participate in the case-insensitive substring match. Use at least one searchable column if users should be able to find rows. Searching returns to the first client page.
-- **Sort:** Click an ordinary column header to sort locally. Initial order follows the supplied rows; there is no initial sort column. `sortable` opts a column into server sorting, not ordinary client sorting.
+- **Search:** The top-level toolbar includes search. Only columns marked `searchable: true` participate in the case-insensitive substring match. Use at least one searchable column if users should be able to find rows. Searching returns to the first client page. If refreshing data can invalidate the current page, use controlled pagination or remount the client table on dataset changes to reset its local state.
+- **Sort:** Click an ordinary column header to sort locally. Initial order follows the supplied rows; there is no initial sort column. Leave `sortable` unset (or set it to `false`) for local sorting. Setting it to `true` suppresses local reordering.
 - **Pagination:** Top-level tables begin on the first page with five rows. Available sizes are based on the number of matching rows unless you provide `pageSizeOptions`. Pass `showPagination={false}` to display all matching client rows.
 - **Toolbar and title:** The toolbar uses the legacy layout until you opt into `toolbarLayout="stacked"`. A nonempty `name` displays a title. Reload appears only when a reload callback is supplied. Nested tables hide their toolbar and pagination by default.
 - **Opt-in features:** Selection, nested columns, reload, and loading indicators need explicit configuration.

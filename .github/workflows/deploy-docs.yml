@@ -1,4 +1,4 @@
-# Builds and deploys the VitePress docs site to GitHub Pages on every push to main.
+# Builds and deploys the VitePress docs site to GitHub Pages when documentation inputs change on main.
 name: Deploy Docs
 
 on:

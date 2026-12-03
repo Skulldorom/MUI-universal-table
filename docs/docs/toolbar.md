@@ -16,7 +16,7 @@ The `name` title comes first. Below it, `toolbarActions` comes before the built-
 
 ![Stacked Orders toolbar on desktop: Advanced filters, Scope, and Reload sit beside a wide search field under the title.](/toolbar/stacked-desktop.webp)
 
-**Mobile.** Search takes the full line below the wrapping actions. The table and pagination keep their own horizontal scrolling.
+**Mobile.** Search takes the full line below the wrapping actions. The table and pagination share a horizontally scrollable container. Swipe or scroll it to reach footer controls beyond the right edge.
 
 ![Stacked Orders toolbar at a 390-pixel viewport: the custom controls wrap and search fills its own line below Reload.](/toolbar/stacked-mobile.webp)
 
@@ -27,6 +27,8 @@ The `name` title comes first. Below it, `toolbarActions` comes before the built-
 ### Legacy
 
 The original Material UI toolbar keeps its viewport-based layout: built-in controls sit on the same line on desktop and stack at smaller breakpoints. Empty search is compact until hovered or focused; entering text keeps it expanded. Both custom slots also work in legacy: actions go before reload, and content goes below the controls. Existing code with no toolbar layout or slot props keeps the original rendering and spacing.
+
+**Legacy desktop.** Reload stays on the left and empty search starts collapsed on the right.
 
 ![Original desktop Orders toolbar with no new props: Reload is on the left and the compact search control is on the right.](/toolbar/legacy-desktop.webp)
 
@@ -103,6 +105,8 @@ function OrdersTable({ rows, headers, reload, exportRows }) {
 }
 ```
 
+**Advanced filters expanded.** The filter input sits between the controls and the table.
+
 ![Expanded Advanced filters panel with a labeled Reference input below the toolbar controls and above the Orders table.](/toolbar/advanced-expanded.webp)
 
 ### Overflow and portalled menus
@@ -110,6 +114,8 @@ function OrdersTable({ rows, headers, reload, exportRows }) {
 Ordinary slots are not clipped. If in-flow content genuinely exceeds the available width, only the affected slot becomes horizontally scrollable rather than widening the page. The slot stops scrolling when its content fits again. Prefer flexible sizing for custom groups and inputs so they can wrap or shrink.
 
 A scrollable slot can clip an inline popup. Use MUI's default portal behavior for `Menu`, `Popover`, or `Tooltip` (do not disable the portal if the popup must escape the slot). The trigger belongs in `toolbarActions`; anchor the menu to that trigger and keep its open state in the consumer.
+
+**Dropdown open.** The portalled menu overlays the table.
 
 ![Open MUI menu floating over the Orders table below its toolbar trigger, with the Portalled menu item visible.](/toolbar/dropdown-open.webp)
 

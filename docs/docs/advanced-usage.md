@@ -2,7 +2,7 @@
 
 ## Selection and asynchronous bulk actions
 
-Enable `selectRows`, set `selectID` to a field with stable unique string or number values, and pass `onSelection`. The library calls `onSelection(ids)` when the user activates the selection banner's action, **not** on each checkbox change. Give the action a descriptive name; the example uses visible text in `selectIcon`. See [known selection accessibility limitations](https://github.com/Skulldorom/MUI-universal-table/issues/110).
+Enable `selectRows`, set `selectID` to a field with stable unique string or number values, and pass `onSelection`. The library calls `onSelection(ids)` when the user activates the selection banner's action, **not** on each checkbox change. Give the action a descriptive name; the example uses visible text in `selectIcon`. Keyboard activation of controls inside selectable rows can toggle row selection instead ([known issue](https://github.com/Skulldorom/MUI-universal-table/issues/115)). See [known selection accessibility limitations](https://github.com/Skulldorom/MUI-universal-table/issues/110).
 
 The table clears selection after a synchronous callback returns or a native `Promise` fulfills. It does not handle rejections: catch errors inside the callback and show application feedback. A caught failure that returns normally also clears the selection. The example asks the user to reselect on failure. The library does not disable the batch button while work is pending; guard against repeat submissions in the handler.
 
