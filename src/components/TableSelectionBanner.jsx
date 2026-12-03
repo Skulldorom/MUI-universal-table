@@ -25,7 +25,7 @@ function TableSelectionBanner({ selected, onSelection, selectIcon }) {
           {selected.length} selected
         </Typography>
 
-        <IconButton onClick={() => onSelection(selected)}>
+        <IconButton aria-label="Apply action to selected rows" onClick={() => onSelection(selected)}>
           {selectIcon || <Task />}
         </IconButton>
       </Box>

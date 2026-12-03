@@ -10,6 +10,7 @@ function getInitialRowsPerPage(pageSizeOptions) {
 export default function useEnhancedTableState({
   pageSizeOptions,
   resetFlag,
+  clientRowCount,
   apiCall,
   searchTerm,
   setOrder,
@@ -24,22 +25,16 @@ export default function useEnhancedTableState({
     resetFlag,
   }));
 
-  React.useEffect(() => {
-    // Resetting derived pagination state here intentionally preserves the
-    // current rows-per-page choice while jumping back to the first page.
-    // eslint-disable-next-line @eslint-react/set-state-in-effect
-    setPagination((previous) => {
-      if (previous.resetFlag === resetFlag) {
-        return previous;
-      }
-
-      return {
-        ...previous,
-        page: 0,
-        resetFlag,
-      };
-    });
-  }, [resetFlag]);
+  const lastPage = clientRowCount === undefined ? pagination.page
+    : pagination.rowsPerPage > 0
+      ? Math.max(0, Math.ceil(clientRowCount / pagination.rowsPerPage) - 1)
+      : 0;
+  const page = pagination.resetFlag === resetFlag ? Math.min(pagination.page, lastPage) : 0;
+  // Reconcile before children render so slicing and MUI's footer agree, and
+  // remember the correction so subsequent growth cannot revive an old page.
+  if (page !== pagination.page || resetFlag !== pagination.resetFlag) {
+    setPagination({ ...pagination, page, resetFlag });
+  }
 
   const handleRequestSort = React.useCallback(
     (property) => {
@@ -79,7 +74,7 @@ export default function useEnhancedTableState({
   return {
     order,
     orderBy,
-    page: pagination.page,
+    page,
     rowsPerPage: pagination.rowsPerPage,
     handleChangePage,
     handleChangeRowsPerPage,

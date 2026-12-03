@@ -15,8 +15,14 @@ export const visuallyHidden = {
   width: "1px",
 };
 
-export function getSelectableRowId(row, index, selectID) {
-  return selectID ? row[selectID] : index;
+export function getRowEntries(data, selectID, generation) {
+  return data.map((row, index) => {
+    const id = selectID ? row[selectID] : index;
+    const key = selectID && (typeof id === "string" || typeof id === "number")
+      ? `${selectID}:${typeof id}:${id}`
+      : `source:${generation}:${index}`;
+    return { row, id, key };
+  });
 }
 
 export function getSearchableColumnIds(headers) {
@@ -31,7 +37,7 @@ export function filterRows(data, searchTerm, filterOptions) {
   }
 
   const term = searchTerm.toLocaleLowerCase();
-  return data.filter((row) =>
+  return data.filter(({ row }) =>
     filterOptions.some((filterOption) =>
       String(row[filterOption]).toLocaleLowerCase().includes(term),
     ),
@@ -45,21 +51,6 @@ export function getPageOptions(rowCount) {
   if (rowCount < 50) return [5, 10, 25, rowCount];
   if (rowCount < 100) return [5, 10, 25, 50, rowCount];
   return [5, 10, 25, 50, 100, rowCount];
-}
-
-export function splitHeaders(headers) {
-  return headers.reduce(
-    (groups, header) => {
-      if (header.subRow) {
-        groups.subTables.push(header);
-      } else {
-        groups.columns.push(header);
-      }
-
-      return groups;
-    },
-    { subTables: [], columns: [] },
-  );
 }
 
 export function descendingComparator(a, b, orderBy) {
@@ -116,37 +107,15 @@ export function formatCellValue(header, rowValues) {
 }
 
 export function stableSort(array, comparator, headers, orderBy) {
-  const dateColumns = new Set(
-    headers.filter((object) => object.date).map((value) => value.id),
-  );
-  const findHeader = headers.find((header) => header.id === orderBy);
+  const header = headers.find((candidate) => candidate.id === orderBy);
+  if (!orderBy || (header?.sortable !== undefined && header.sortable !== false)) return array;
+  if (!header?.date) return [...array].sort((a, b) => comparator(a.row, b.row));
 
-  // Build stable entries — compare pre-computed sort keys so we never
-  // mutate the original data or its shallow copies.
-  // Each entry is [originalRow, sortKey, index] so that the comparator
-  // works on numeric-converted date values while the original rows are
-  // returned unchanged (preserving the data seen by header.component).
-  const stabilizedThis = array.map((el, index) => {
-    const sortKey = { ...el };
-    for (const property in sortKey) {
-      if (dateColumns.has(property)) {
-        const parsed = Number(new Date(sortKey[property]));
-        // Preserve the original value for invalid dates so formatCellValue
-        // can display the fallback instead of passing NaN to React children.
-        if (!Number.isNaN(parsed)) {
-          sortKey[property] = parsed;
-        }
-      }
-    }
-    return [el, sortKey, index];
-  });
-
-  if (findHeader?.sortable === undefined || findHeader?.sortable === false) {
-    stabilizedThis.sort((a, b) => {
-      const order = comparator(a[1], b[1]);
-      if (order !== 0) return order;
-      return a[2] - b[2];
-    });
-  }
-  return stabilizedThis.map((el) => el[0]);
+  // Convert only the active sort field, once per row, without changing the
+  // original record passed to custom renderers.
+  return array.map((entry) => {
+    const value = entry.row[orderBy];
+    const parsed = Number(new Date(value));
+    return { entry, sortKey: { [orderBy]: Number.isNaN(parsed) ? value : parsed } };
+  }).sort((a, b) => comparator(a.sortKey, b.sortKey)).map(({ entry }) => entry);
 }

@@ -1,13 +1,13 @@
 import PropTypes from "prop-types";
 import {
   Box,
-  Checkbox,
   TableCell,
   TableHead,
   TableRow,
   TableSortLabel,
 } from "@mui/material";
 
+import SelectionCheckbox from "./SelectionCheckbox";
 import { visuallyHidden } from "../utils/tableUtils";
 
 function EnhancedTableHead(props) {
@@ -22,6 +22,7 @@ function EnhancedTableHead(props) {
     async,
     serverSorting,
     canServerSort,
+    pageScoped,
   } = props;
 
   return (
@@ -29,48 +30,42 @@ function EnhancedTableHead(props) {
       <TableRow>
         {selectRows && (
           <TableCell padding="checkbox">
-            <Checkbox
-              color="primary"
+            <SelectionCheckbox
+              label={pageScoped ? "Select all rows on this page" : "Select all rows"}
               indeterminate={numSelected > 0 && numSelected < rowCount}
               checked={rowCount > 0 && numSelected === rowCount}
               onChange={onSelectAllClick}
             />
           </TableCell>
         )}
-        {props.headings.map((headCell) => (
-          <TableCell
-            key={headCell.id}
-            align={headCell.numeric ? "right" : "left"}
-            padding="normal"
-            sortDirection={
-              serverSorting && !canServerSort
-                ? false
-                : orderBy === headCell.id
-                  ? order
-                  : false
-            }
-          >
-            {serverSorting && (!canServerSort || !headCell.sortable || headCell.subRow) ? (
-              headCell.label
-            ) : (
-              <TableSortLabel
-                active={orderBy === headCell.id}
-                direction={orderBy === headCell.id ? order : "asc"}
-                onClick={() =>
-                  onRequestSort(headCell.id, headCell.sortable && async)
-                }
-                disabled={headCell.subRow}
-              >
-                {headCell.label}
-                {orderBy === headCell.id ? (
-                  <Box component="span" sx={visuallyHidden}>
-                    {order === "desc" ? "sorted descending" : "sorted ascending"}
-                  </Box>
-                ) : undefined}
-              </TableSortLabel>
-            )}
-          </TableCell>
-        ))}
+        {props.headings.map((headCell) => {
+          const eligible = !headCell.subRow && (!serverSorting || (canServerSort && headCell.sortable));
+          const active = eligible && orderBy === headCell.id;
+          return (
+            <TableCell
+              key={headCell.id}
+              align={headCell.numeric ? "right" : "left"}
+              padding="normal"
+              sortDirection={active ? order : false}
+            >
+              {!eligible && serverSorting ? headCell.label : (
+                <TableSortLabel
+                  active={Boolean(active)}
+                  direction={active ? order : "asc"}
+                  onClick={eligible ? () => onRequestSort(headCell.id, headCell.sortable && async) : undefined}
+                  disabled={!eligible}
+                >
+                  {headCell.label}
+                  {active && (
+                    <Box component="span" sx={visuallyHidden}>
+                      {order === "desc" ? "sorted descending" : "sorted ascending"}
+                    </Box>
+                  )}
+                </TableSortLabel>
+              )}
+            </TableCell>
+          );
+        })}
       </TableRow>
     </TableHead>
   );
@@ -88,6 +83,7 @@ EnhancedTableHead.propTypes = {
   async: PropTypes.bool,
   serverSorting: PropTypes.bool,
   canServerSort: PropTypes.bool,
+  pageScoped: PropTypes.bool,
 };
 
 export default EnhancedTableHead;

@@ -8,6 +8,9 @@ import TableSelectionBanner from "./components/TableSelectionBanner";
 import TableTitle from "./components/TableTitle";
 import TableToolbarContent from "./components/TableToolbarContent";
 import EnhancedTable from "./components/EnhancedTable";
+import { getRowEntries } from "./utils/tableUtils";
+
+const EMPTY_HEADERS = [];
 
 export default function UniversalTable({
   loading,
@@ -76,9 +79,16 @@ export default function UniversalTable({
   const debounceRef = React.useRef(null);
   const hasLoadedInitialAsyncPageRef = React.useRef(false);
 
-  const head = headers || [];
+  const head = headers || EMPTY_HEADERS;
+  // Fallback keys belong to a source-array generation, never to a rendered
+  // slot. Changing the source invalidates index-based selection and row state.
+  const [source, setSource] = React.useState(() => ({ data, generation: 0 }));
+  const generation = source.generation + Number(source.data !== data);
+  if (source.data !== data) setSource({ data, generation });
+  const entries = React.useMemo(() => getRowEntries(data, selectID, generation), [data, selectID, generation]);
+  const selectionScope = JSON.stringify([selectRows, selectID, serverPagination, selectID ? null : generation]);
   const { rows, searchTerm, setSearchTerm } = useSearchableRows(
-    data,
+    entries,
     head,
     async || serverFiltering,
     serverFiltering ? controlledSearchTerm : undefined,
@@ -99,7 +109,7 @@ export default function UniversalTable({
     useSelectableRows({
       rows,
       selectRows,
-      selectID,
+      scope: selectionScope,
       pageScoped: serverPagination,
     });
 
@@ -116,12 +126,14 @@ export default function UniversalTable({
       if (typeof onSelection !== "function") {
         return;
       }
-      const result = onSelection(selectedIds);
-      if (result instanceof Promise) {
-        result.then(() => clearSelection());
+      const result = onSelection([...selectedIds]);
+      if (typeof result?.then === "function") {
+        // A failed operation leaves the selection available for retry. A
+        // successful one clears only the selection that it was submitted for.
+        Promise.resolve(result).then(() => clearSelection(selectedIds), () => {});
         return;
       }
-      clearSelection();
+      clearSelection(selectedIds);
     },
     [onSelection, clearSelection],
   );
@@ -231,7 +243,6 @@ export default function UniversalTable({
           handleSelectAllClick={handleSelectAllClick}
           handleClick={handleClick}
           selected={selected}
-          selectID={selectID}
           pageSizeOptions={pageSizeOptions}
           name={name}
           setLoading={setLoading}

@@ -13,7 +13,6 @@ import useEnhancedTableState from "../hooks/useEnhancedTableState";
 import {
   getComparator,
   getPageOptions,
-  getSelectableRowId,
   stableSort,
 } from "../utils/tableUtils";
 import EnhancedTableHead from "./EnhancedTableHead";
@@ -30,7 +29,6 @@ function EnhancedTable(props) {
     serverPagination,
     onServerSort,
     selected,
-    selectID,
     setLoading,
     searchTerm,
     setOrder,
@@ -52,6 +50,7 @@ function EnhancedTable(props) {
   } = useEnhancedTableState({
     pageSizeOptions: props.pageSizeOptions,
     resetFlag: props.resetFlag,
+    clientRowCount: isServerPaginated ? undefined : rows.length,
     apiCall: setLoading,
     searchTerm,
     setOrder,
@@ -86,22 +85,16 @@ function EnhancedTable(props) {
       Math.min(effectiveRowsPerPage, rows.length - page * effectiveRowsPerPage),
   );
 
-  const isSelected = React.useCallback(
-    (id) => selected.includes(id),
-    [selected],
-  );
+  const selectedIds = React.useMemo(() => new Set(selected), [selected]);
+  const orderedRows = React.useMemo(() => serverSorting
+    ? rows : stableSort(rows, getComparator(order, orderBy), headers, orderBy),
+  [headers, order, orderBy, rows, serverSorting]);
+  const visibleRows = isServerPaginated || !showPagination || rowsPerPage === -1
+    ? orderedRows : orderedRows.slice(page * effectiveRowsPerPage, (page + 1) * effectiveRowsPerPage);
 
-  const visibleRows = React.useMemo(() => {
-    const ordered = props.serverSorting
-      ? rows
-      : stableSort(rows, getComparator(order, orderBy), headers, orderBy);
-    if (isServerPaginated) return ordered;
-    return ordered.slice(page * effectiveRowsPerPage, (page + 1) * effectiveRowsPerPage);
-  }, [effectiveRowsPerPage, headers, order, orderBy, page, rows, props.serverSorting, isServerPaginated]);
-
-  const numSelected = serverPagination
-    ? rows.filter((row) => isSelected(row[selectID])).length
-    : selected.length;
+  const numSelected = props.selectRows && selectedIds.size > 0
+    ? rows.reduce((count, { id }) => count + Number(selectedIds.has(id)), 0)
+    : 0;
 
   return (
     <TableContainer>
@@ -126,31 +119,26 @@ function EnhancedTable(props) {
               rowCount={rows.length}
               onSelectAllClick={props.handleSelectAllClick}
               async={async}
+              pageScoped={isServerPaginated}
             />
 
             <TableBody>
-              {visibleRows.map((row, index) => {
-                const rowKey = selectID
-                  ? row[selectID]
-                  : `row-${page * effectiveRowsPerPage + index}`;
-                const rowID = getSelectableRowId(row, index, selectID);
-
-                return (
-                  <DataRow
-                    key={rowKey}
-                    rowID={rowID}
-                    headers={headers}
-                    rowValues={row}
-                    hideBadge={props.hideBadge}
-                    selectRows={props.selectRows}
-                    handleClick={props.handleClick}
-                    isSelected={isSelected}
-                  />
-                );
-              })}
+              {visibleRows.map(({ row, id, key }, index) => (
+                <DataRow
+                  key={key}
+                  rowID={id}
+                  rowNumber={page * effectiveRowsPerPage + index + 1}
+                  headers={headers}
+                  rowValues={row}
+                  hideBadge={props.hideBadge}
+                  selectRows={props.selectRows}
+                  handleClick={props.handleClick}
+                  isItemSelected={Boolean(props.selectRows && selectedIds.has(id))}
+                />
+              ))}
               {showPagination && !serverPagination && emptyRows > 0 && (
                 <TableRow style={{ height: (dense ? 33 : 53) * emptyRows }}>
-                  <TableCell colSpan={headers.length} />
+                  <TableCell colSpan={headers.length + Number(Boolean(props.selectRows))} />
                 </TableRow>
               )}
             </TableBody>
@@ -199,7 +187,6 @@ EnhancedTable.propTypes = {
   handleSelectAllClick: PropTypes.func,
   handleClick: PropTypes.func,
   selected: PropTypes.array,
-  selectID: PropTypes.string,
   async: PropTypes.bool,
   resetFlag: PropTypes.string,
   pageSizeOptions: PropTypes.arrayOf(PropTypes.number),
