@@ -69,14 +69,14 @@ function EnhancedTable(props) {
   const footerPage = serverPagination
     ? Math.min(page, Math.max(0, Math.ceil(count / rowsPerPage) - 1))
     : page;
-  const pageSizeOptions = serverPagination
+  let pageSizeOptions = serverPagination
     ? (props.pageSizeOptions ?? SERVER_PAGE_SIZE_OPTIONS).filter(
         (size) => Number.isInteger(size) && size > 0,
       )
     : props.pageSizeOptions ?? getPageOptions(rows.length);
-  if (serverPagination && pageSizeOptions.length && !pageSizeOptions.includes(rowsPerPage)) {
-    pageSizeOptions.push(rowsPerPage);
-    pageSizeOptions.sort((a, b) => a - b);
+  if (pageSizeOptions.length && !pageSizeOptions.includes(rowsPerPage)) {
+    pageSizeOptions = [...pageSizeOptions, rowsPerPage];
+    if (serverPagination || !props.pageSizeOptions) pageSizeOptions.sort((a, b) => a - b);
   }
 
   const emptyRows = Math.max(

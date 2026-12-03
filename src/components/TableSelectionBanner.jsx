@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { Box, Collapse, IconButton, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { Task } from "@mui/icons-material";
+import { visuallyHidden } from "../utils/tableUtils";
 
 function TableSelectionBanner({ selected, onSelection, selectIcon }) {
   return (
@@ -21,12 +22,15 @@ function TableSelectionBanner({ selected, onSelection, selectIcon }) {
           borderBottomRightRadius: 0,
         }}
       >
-        <Typography variant="h6" id="tableTitle" component="div">
+        <Typography variant="h6" component="div">
           {selected.length} selected
         </Typography>
 
-        <IconButton aria-label="Apply action to selected rows" onClick={() => onSelection(selected)}>
+        <IconButton onClick={() => onSelection(selected)}>
           {selectIcon || <Task />}
+          <Box component="span" sx={visuallyHidden}>
+            {selectIcon ? " (apply action to selected rows)" : "Apply action to selected rows"}
+          </Box>
         </IconButton>
       </Box>
     </Collapse>

@@ -1,5 +1,7 @@
 import React from "react";
 
+const useCommittedEffect = typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
+
 // This scheduler owns only undispatched callbacks, not in-flight consumer requests.
 export default function useLegacyLoading({ pages, setLoading, searchTerm, order, orderBy, ready, storageKey }) {
   const timerRef = React.useRef(null);
@@ -12,7 +14,11 @@ export default function useLegacyLoading({ pages, setLoading, searchTerm, order,
   // Callback replacement invalidates work captured by the old callback, but
   // does not itself reload (inline callbacks are common). A different batch
   // size, persistence key, or entry into legacy mode does load a new batch.
-  React.useEffect(() => cancel, [cancel, pages, setLoading, storageKey]);
+  useCommittedEffect(() => cancel, [cancel, pages, setLoading, storageKey]);
+  const latestSortRef = React.useRef({ order, orderBy });
+  useCommittedEffect(() => {
+    latestSortRef.current = { order, orderBy };
+  }, [order, orderBy]);
 
   const request = React.useCallback((payload) => {
     cancel();
@@ -24,7 +30,8 @@ export default function useLegacyLoading({ pages, setLoading, searchTerm, order,
     if (typeof setLoading !== "function") return;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      setLoading({ searchTerm: term, column: orderBy, direction: order, pages });
+      const latest = latestSortRef.current;
+      setLoading({ searchTerm: term, column: latest.orderBy, direction: latest.order, pages });
     }, 500);
   };
 

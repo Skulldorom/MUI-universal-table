@@ -1,5 +1,7 @@
 import React from 'react';
 import { jest } from '@jest/globals';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server.node';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import UniversalTable from '../src/UniversalTable';
 
@@ -20,15 +22,15 @@ test('#108: nested cells follow the heading order and expansion follows the head
   const { rerender } = render(<UniversalTable {...props} headers={[name, children]} />);
   const row = screen.getByText('Item 1').closest('tr');
   expect(row.cells[0]).toHaveTextContent('Item 1');
-  fireEvent.click(screen.getByRole('button', { name: 'Show children' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Show children/ }));
   expect((await screen.findByText('Child 1')).closest('table').closest('td')).toHaveAttribute('colspan', '2');
   const other = { ...children, id: 'other', label: 'Other' };
   const data = [{ ...rows[0], other: [{ name: 'Other child' }] }];
   rerender(<UniversalTable data={data} headers={[other, children, name]} selectID="name" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Show children' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Show children/ }));
   rerender(<UniversalTable data={data} headers={[children, name, other]} selectID="name" />);
-  expect(screen.getByRole('button', { name: 'Hide children' })).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByRole('button', { name: 'Show other' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: /^Hide children/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: /^Show other/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('#109: fallback selection uses source indices across pages', () => {
@@ -97,7 +99,7 @@ test.each(['sort', 'reload'])('#114: immediate %s supersedes pending legacy sear
 
 test('#115: only keys targeted at the row toggle its selection', () => {
   render(<UniversalTable headers={[name, children]} data={rows} selectRows />);
-  const button = screen.getAllByRole('button', { name: 'Show children' })[0];
+  const button = screen.getAllByRole('button', { name: /^Show children/ })[0];
   const row = button.closest('tr');
   expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
   expect(checkbox('Item 1')).not.toBeChecked();
@@ -115,4 +117,228 @@ test('#116: only eligible controlled headings expose a server sort state', () =>
   rerender(<UniversalTable {...props} headers={[name, { ...children, sortable: true }]} sortModel={{ column: 'children', direction: 'desc' }} />);
   expect(screen.getByRole('columnheader', { name: 'Children' })).not.toHaveAttribute('aria-sort');
   expect(props.onSortChange).not.toHaveBeenCalled();
+});
+
+test('fallback entries separate duplicate references, survive local sort and select all matching source rows', () => {
+  const row = { name: 'Bravo' };
+  const data = [row, { name: 'Alpha' }, row, { name: 'Charlie' }, { name: 'Delta' }, { name: 'Bravo' }];
+  const onSelection = jest.fn();
+  render(<UniversalTable data={data} headers={[name]} selectRows pageSizeOptions={[2, 5, -1]} onSelection={onSelection} />);
+  fireEvent.click(checkbox('Bravo'));
+  fireEvent.click(screen.getByText('Name'));
+  expect(checkbox('Bravo')).toBeChecked();
+  next();
+  expect(screen.getAllByText('Bravo').map((cell) => within(cell.closest('tr')).getByRole('checkbox').checked)).toEqual([false, false]);
+  search('Bravo');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all rows' }));
+  expect(screen.getByText('3 selected')).toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /rows per page/i }));
+  fireEvent.click(screen.getByRole('option', { name: '-1' }));
+  expect(screen.getAllByText('Bravo')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: /apply.*selected rows/i }));
+  expect(onSelection).toHaveBeenCalledWith([0, 2, 5]);
+});
+
+test('source replacement clears fallback IDs and remounts row state; valid explicit IDs keep their types', () => {
+  const onSelection = jest.fn();
+  const table = (data, selectID) => <UniversalTable data={data} headers={[name]} selectRows selectID={selectID} onSelection={onSelection} />;
+  const { rerender } = render(table(rows));
+  fireEvent.click(checkbox('Item 1'));
+  rerender(table([...rows].reverse()));
+  expect(checkbox('Item 6')).not.toBeChecked();
+  expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
+  const explicit = [{ name: 'Numeric', id: 1 }, { name: 'String', id: '1' }];
+  rerender(table(explicit, 'id'));
+  fireEvent.click(checkbox('Numeric'));
+  expect(checkbox('String')).not.toBeChecked();
+  rerender(table([...explicit].reverse(), 'id'));
+  expect(checkbox('Numeric')).toBeChecked();
+  fireEvent.click(checkbox('String'));
+  fireEvent.click(screen.getByRole('button', { name: /apply.*selected rows/i }));
+  expect(onSelection).toHaveBeenCalledWith([1, '1']);
+});
+
+test('bulk operations cannot clear newer selections; rejection leaves selection available', async () => {
+  let finish, fail;
+  const onSelection = jest.fn()
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  render(<UniversalTable data={rows} headers={[name]} selectRows onSelection={onSelection} />);
+  const action = () => fireEvent.click(screen.getByRole('button', { name: /apply.*selected rows/i }));
+  fireEvent.click(checkbox('Item 1'));
+  action();
+  fireEvent.click(checkbox('Item 1'));
+  fireEvent.click(checkbox('Item 2'));
+  await act(async () => finish());
+  expect(checkbox('Item 2')).toBeChecked();
+  action();
+  await act(async () => fail(new Error('operation failed')));
+  expect(checkbox('Item 2')).toBeChecked();
+  expect(onSelection.mock.calls).toEqual([[[0]], [[1]]]);
+});
+
+test('an expanded fallback row follows sorting, never the row taking its slot', async () => {
+  const data = [...rows].reverse();
+  render(<UniversalTable data={data} headers={[name, children]} selectRows />);
+  const toggle = (text, label) => within(screen.getByText(text).closest('tr')).getByRole('button', { name: label });
+  fireEvent.click(toggle('Item 5', /^Show children/));
+  expect(await screen.findByText('Child 5')).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Name' })[0]);
+  expect(toggle('Item 5', /^Hide children/)).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle('Item 2', /^Show children/)).toHaveAttribute('aria-expanded', 'false');
+  next();
+  expect(toggle('Item 6', /^Show children/)).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('persistence scopes follow the name and flag; server search never touches storage', () => {
+  sessionStorage.setItem('searchVal:A', 'Item 2');
+  sessionStorage.setItem('searchVal:B', 'Item 3');
+  const input = () => screen.getByRole('textbox', { name: 'Search' });
+  const table = (props) => <UniversalTable data={rows} headers={[name]} {...props} />;
+  const { rerender } = render(table({ name: 'A', persistSearch: true }));
+  expect(input()).toHaveValue('Item 2');
+  rerender(table({ name: 'B', persistSearch: true }));
+  expect(input()).toHaveValue('Item 3');
+  rerender(table({ name: 'B', persistSearch: false }));
+  expect(input()).toHaveValue('');
+  search('Item 4');
+  expect(sessionStorage.getItem('searchVal:B')).toBe('Item 3');
+  const onSearchChange = jest.fn();
+  rerender(table({ name: 'B', persistSearch: true, filterMode: 'server', searchTerm: 'parent', onSearchChange }));
+  expect(input()).toHaveValue('parent');
+  search('proposed');
+  expect(onSearchChange).toHaveBeenCalledWith('proposed');
+  expect(input()).toHaveValue('parent');
+  expect(screen.getByText('Item 1')).toBeInTheDocument();
+  expect(sessionStorage.getItem('searchVal:B')).toBe('Item 3');
+  rerender(table({ persistSearch: true }));
+  search('Item 5');
+  expect(sessionStorage.getItem('searchVal:undefined')).toBeNull();
+});
+
+test('local search works when accessing sessionStorage throws', () => {
+  const storage = jest.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); });
+  try {
+    render(<UniversalTable name="Private" persistSearch data={rows} headers={[name]} />);
+    search('Item 2');
+    expect(screen.getByText('Item 2')).toBeInTheDocument();
+    expect(screen.queryByText('Item 1')).not.toBeInTheDocument();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+test('legacy initial request uses the restored term under StrictMode, then rapid typing debounces once', () => {
+  jest.useFakeTimers();
+  sessionStorage.setItem('searchVal:Legacy', 'saved');
+  const setLoading = jest.fn();
+  render(<React.StrictMode><UniversalTable name="Legacy" persistSearch data={rows} headers={[name]} asyncPages={2} setLoading={setLoading} /></React.StrictMode>);
+  expect(setLoading.mock.calls).toEqual([[{ searchTerm: 'saved', direction: 'asc', column: '', pages: 2 }]]);
+  search('first');
+  act(() => jest.advanceTimersByTime(400));
+  search('second');
+  act(() => jest.advanceTimersByTime(499));
+  expect(setLoading).toHaveBeenCalledTimes(1);
+  act(() => jest.advanceTimersByTime(1));
+  expect(setLoading).toHaveBeenLastCalledWith({ searchTerm: 'second', direction: 'asc', column: '', pages: 2 });
+});
+
+test('custom legacy reload takes no arguments and leaves the independent search pending', () => {
+  jest.useFakeTimers();
+  const setLoading = jest.fn();
+  const onReload = jest.fn();
+  render(<UniversalTable data={rows} headers={[name]} asyncPages={2} setLoading={setLoading} onReload={onReload} />);
+  search('query');
+  fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+  expect(onReload.mock.calls).toEqual([[]]);
+  expect(setLoading).toHaveBeenCalledTimes(1);
+  act(() => jest.advanceTimersByTime(500));
+  expect(setLoading).toHaveBeenLastCalledWith({ searchTerm: 'query', direction: 'asc', column: '', pages: 2 });
+});
+
+test('legacy debounce is invalidated by callback replacement, batch changes, mode exit and unmount', () => {
+  jest.useFakeTimers();
+  const old = jest.fn(), current = jest.fn();
+  const table = (setLoading, asyncPages) => <UniversalTable data={rows} headers={[name]} setLoading={setLoading} asyncPages={asyncPages} />;
+  const { rerender, unmount } = render(table(old, 2));
+  search('old');
+  rerender(table(current, 2));
+  act(() => jest.advanceTimersByTime(500));
+  expect(old).toHaveBeenCalledTimes(1);
+  expect(current).not.toHaveBeenCalled();
+  search('new batch');
+  rerender(table(current, 3));
+  act(() => jest.advanceTimersByTime(500));
+  expect(current.mock.calls).toEqual([[{ searchTerm: 'new batch', direction: 'asc', column: '', pages: 3 }]]);
+  search('cancel on exit');
+  rerender(table(current, undefined));
+  act(() => jest.advanceTimersByTime(500));
+  expect(current).toHaveBeenCalledTimes(1);
+  rerender(table(current, 3));
+  expect(current).toHaveBeenCalledTimes(2);
+  search('cancel on unmount');
+  unmount();
+  act(() => jest.advanceTimersByTime(500));
+  expect(current).toHaveBeenCalledTimes(2);
+});
+
+test('an older fulfillment cannot clear an identical snapshot submitted by a newer action', async () => {
+  let finish, fail;
+  const onSelection = jest.fn()
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  render(<UniversalTable data={rows} headers={[name]} selectRows onSelection={onSelection} />);
+  fireEvent.click(checkbox('Item 1'));
+  const button = screen.getByRole('button', { name: /apply.*selected rows/i });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await act(async () => fail(new Error('newer action failed')));
+  await act(async () => finish());
+  expect(checkbox('Item 1')).toBeChecked();
+});
+
+test('a standalone pending legacy search uses the latest local sort', () => {
+  jest.useFakeTimers();
+  const setLoading = jest.fn();
+  render(<UniversalTable asyncPages={2} data={rows} headers={[name]} setLoading={setLoading} />);
+  search('query');
+  fireEvent.click(screen.getByRole('button', { name: 'Name' }));
+  expect(setLoading).toHaveBeenCalledTimes(1);
+  act(() => jest.advanceTimersByTime(500));
+  expect(setLoading).toHaveBeenLastCalledWith({ searchTerm: 'query', direction: 'asc', column: 'name', pages: 2 });
+});
+
+test('a selected automatic page size remains listed after shrinking and later growth', () => {
+  const large = Array.from({ length: 12 }, (_, i) => ({ name: `Item ${i + 1}` }));
+  const { rerender } = render(<UniversalTable data={large} headers={[name]} />);
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /rows per page/i }));
+  fireEvent.click(screen.getByRole('option', { name: '10' }));
+  next();
+  rerender(<UniversalTable data={rows} headers={[name]} />);
+  expect(screen.getByRole('combobox', { name: /rows per page/i })).toHaveTextContent('10');
+  expect(screen.getByText('1–6 of 6')).toBeInTheDocument();
+  rerender(<UniversalTable data={large} headers={[name]} />);
+  expect(screen.getByText('1–10 of 12')).toBeInTheDocument();
+});
+
+test('persistence hydrates the server markup before applying the stored filter', async () => {
+  sessionStorage.setItem('searchVal:Hydration', 'Item 2');
+  const table = <UniversalTable name="Hydration" persistSearch data={rows} headers={[name]} selectRows />;
+  const container = document.createElement('div');
+  container.innerHTML = renderToString(table);
+  expect(within(container).getByText('Item 1')).toBeTruthy();
+  expect(within(container).getByRole('textbox', { name: 'Search' })).toHaveValue('');
+  document.body.append(container);
+  const onRecoverableError = jest.fn();
+  let root;
+  try {
+    await act(async () => { root = hydrateRoot(container, table, { onRecoverableError }); });
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(within(container).getByRole('textbox', { name: 'Search' })).toHaveValue('Item 2');
+    expect(within(container).queryByText('Item 1')).not.toBeInTheDocument();
+    expect(within(container).getByText('Item 2')).toBeInTheDocument();
+  } finally {
+    if (root) act(() => root.unmount());
+    container.remove();
+  }
 });

@@ -124,19 +124,21 @@ export default function UniversalTable({
     [clearSelection, setSearchTerm],
   );
 
+  const selectionActionRef = React.useRef(0);
   const handleSelection = React.useCallback(
     (selectedIds) => {
-      if (typeof onSelection !== "function") {
-        return;
-      }
+      if (typeof onSelection !== "function" || !selectedIds.length) return;
+      const action = ++selectionActionRef.current;
+      const complete = () => {
+        if (action === selectionActionRef.current) clearSelection(selectedIds);
+      };
       const result = onSelection([...selectedIds]);
       if (typeof result?.then === "function") {
-        // A failed operation leaves the selection available for retry. A
-        // successful one clears only the selection that it was submitted for.
-        Promise.resolve(result).then(() => clearSelection(selectedIds), () => {});
+        // A rejection leaves the selection available for retry.
+        Promise.resolve(result).then(complete, () => {});
         return;
       }
-      clearSelection(selectedIds);
+      complete();
     },
     [onSelection, clearSelection],
   );
