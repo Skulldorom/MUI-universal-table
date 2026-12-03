@@ -99,7 +99,7 @@ interface UniversalTableCommonProps {
   hideBadge?: boolean;
   /** Enable row selection. Select-all affects loaded rows in client mode or the current server page. */
   selectRows?: boolean;
-  /** Stable row ID property; required for selectable server pages. Client fallback IDs are source array indices and reset when the data array is replaced. */
+  /** Stable row ID property; required for selectable server pages. Client fallback IDs are source indices and reset on data replacement. Explicit client IDs are retained only while present in the data. */
   selectID?: string;
   /** Icon for the selection banner's bulk-action button. */
   selectIcon?: ReactElement;
@@ -137,7 +137,7 @@ export interface UniversalTableSyncProps extends UniversalTableCommonProps {
 }
 
 export interface UniversalTableAsyncProps extends UniversalTableCommonProps {
-  /** Handle initial, debounced search, sortable-header, and fallback reload requests. */
+  /** Handle legacy batch requests. A pending search keeps its deadline and uses the latest committed callback, unless the callback is removed or the request is superseded. */
   setLoading: (loading: AsyncLoadingPayload) => void;
   /** Positive batch size enables legacy async mode; navigation remains local. */
   asyncPages: number;

@@ -8,7 +8,7 @@ A synchronous return or fulfilled promise clears the submitted selection only if
 
 ### Persistence and clearing
 
-- Client select-all targets all matching rows, not just the visible page. Without `selectID`, IDs are zero-based indices into the supplied data, not positions in the rendered page. Replacing the data array resets index-based selection and row state, even if the new array contains the same records. Do not mutate or reorder the source array in place; use stable explicit IDs when selection must survive data replacement.
+- Client select-all targets all matching rows, not just the visible page. Without `selectID`, IDs are zero-based indices into the supplied data, not positions in the rendered page. Replacing the data array resets index-based selection and row state, even if the new array contains the same records. Do not mutate or reorder the source array in place. Stable explicit IDs keep selection for records still present in replacement client data; removed IDs are dropped and do not reappear when the data grows.
 - With server pagination, select-all targets the supplied page and other pages' IDs are retained. Keep the table mounted and reuse the same stable IDs. See [controlled server-side tables](./controlled-server).
 - Built-in client and server search interactions clear selection; legacy batch search does not. External filters and programmatic query changes do not automatically clear it. For a deliberate reset, change the table's React `key`. That also resets its local page, sort, and expanded rows. A named table with `persistSearch` restores its saved query on remount. There is no controlled selection prop.
 

@@ -256,15 +256,21 @@ test('custom legacy reload takes no arguments and leaves the independent search 
   expect(setLoading).toHaveBeenLastCalledWith({ searchTerm: 'query', direction: 'asc', column: '', pages: 2 });
 });
 
-test('legacy debounce is invalidated by callback replacement, batch changes, mode exit and unmount', () => {
+test('legacy debounce survives callback replacement but not callback removal, batch changes, mode exit or unmount', () => {
   jest.useFakeTimers();
   const old = jest.fn(), current = jest.fn();
   const table = (setLoading, asyncPages) => <UniversalTable data={rows} headers={[name]} setLoading={setLoading} asyncPages={asyncPages} />;
   const { rerender, unmount } = render(table(old, 2));
-  search('old');
+  search('use latest callback');
   rerender(table(current, 2));
   act(() => jest.advanceTimersByTime(500));
   expect(old).toHaveBeenCalledTimes(1);
+  expect(current.mock.calls).toEqual([[{ searchTerm: 'use latest callback', direction: 'asc', column: '', pages: 2 }]]);
+  current.mockClear();
+  search('cancel on removal');
+  rerender(table(undefined, 2));
+  rerender(table(current, 2));
+  act(() => jest.advanceTimersByTime(500));
   expect(current).not.toHaveBeenCalled();
   search('new batch');
   rerender(table(current, 3));
@@ -341,4 +347,92 @@ test('persistence hydrates the server markup before applying the stored filter',
     if (root) act(() => root.unmount());
     container.remove();
   }
+});
+
+test('an inline legacy callback survives parent re-renders at the original debounce deadline', () => {
+  jest.useFakeTimers();
+  const dispatch = jest.fn();
+  function Parent() {
+    const [revision, setRevision] = React.useState(0);
+    return <>
+      <button onClick={() => setRevision((value) => value + 1)}>Refresh parent</button>
+      <UniversalTable data={rows} headers={[name]} asyncPages={2}
+        setLoading={(payload) => dispatch(revision, payload)} />
+    </>;
+  }
+  render(<React.StrictMode><Parent /></React.StrictMode>);
+  expect(dispatch.mock.calls).toEqual([[0, { searchTerm: '', direction: 'asc', column: '', pages: 2 }]]);
+  search('query');
+  act(() => jest.advanceTimersByTime(400));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh parent' }));
+  act(() => jest.advanceTimersByTime(99));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  act(() => jest.advanceTimersByTime(1));
+  expect(dispatch).toHaveBeenLastCalledWith(1, { searchTerm: 'query', direction: 'asc', column: '', pages: 2 });
+  act(() => jest.advanceTimersByTime(500));
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});
+
+test('client replacement prunes removed explicit IDs and never resurrects them after growth', () => {
+  const onSelection = jest.fn();
+  const data = [{ id: 1, name: 'Removed' }, { id: '1', name: 'Retained' }];
+  const table = (source) => <UniversalTable data={source} headers={[name]} selectRows selectID="id" onSelection={onSelection} />;
+  const { rerender } = render(table(data));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all rows' }));
+  rerender(table([{ ...data[1], name: 'Updated' }]));
+  expect(checkbox('Updated')).toBeChecked();
+  expect(screen.getByText('1 selected')).toBeInTheDocument();
+  rerender(table(data));
+  expect(checkbox('Removed')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: /apply.*selected rows/i }));
+  expect(onSelection).toHaveBeenCalledWith(['1']);
+});
+
+test('pending legacy search ignores a callback from a suspended transition', async () => {
+  jest.useFakeTimers();
+  const dispatch = jest.fn();
+  const attempted = jest.fn();
+  const never = new Promise(() => {});
+  function Suspend({ revision }) {
+    if (revision) {
+      attempted();
+      throw never;
+    }
+    return null;
+  }
+  function Parent() {
+    const [revision, setRevision] = React.useState(0);
+    return <React.Suspense fallback={<p>Updating</p>}>
+      <button onClick={() => React.startTransition(() => setRevision(1))}>Start transition</button>
+      <UniversalTable data={rows} headers={[name]} asyncPages={2}
+        setLoading={(payload) => dispatch(revision, payload)} />
+      <Suspend revision={revision} />
+    </React.Suspense>;
+  }
+  render(<Parent />);
+  search('query');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start transition' })));
+  expect(attempted).toHaveBeenCalled();
+  expect(screen.queryByText('Updating')).not.toBeInTheDocument();
+  act(() => jest.advanceTimersByTime(500));
+  expect(dispatch.mock.calls).toEqual([
+    [0, { searchTerm: '', direction: 'asc', column: '', pages: 2 }],
+    [0, { searchTerm: 'query', direction: 'asc', column: '', pages: 2 }],
+  ]);
+});
+
+test('a different legacy persistence scope cancels pending work and loads its saved term once', () => {
+  jest.useFakeTimers();
+  sessionStorage.setItem('searchVal:A', 'saved A');
+  sessionStorage.setItem('searchVal:B', 'saved B');
+  const setLoading = jest.fn();
+  const table = (scope) => <UniversalTable name={scope} persistSearch data={rows} headers={[name]} asyncPages={2} setLoading={setLoading} />;
+  const { rerender } = render(table('A'));
+  search('edited A');
+  act(() => jest.advanceTimersByTime(400));
+  rerender(table('B'));
+  act(() => jest.advanceTimersByTime(100));
+  expect(setLoading.mock.calls).toEqual(['saved A', 'saved B'].map((searchTerm) => [
+    { searchTerm, direction: 'asc', column: '', pages: 2 },
+  ]));
 });

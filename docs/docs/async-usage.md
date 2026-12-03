@@ -45,7 +45,7 @@ type AsyncLoadingPayload = {
 
 ## Handle result and request state
 
-An immediate API sort or fallback reload uses the current search text and supersedes an undispatched search. A custom `onReload()` leaves a pending search intact because it receives no query. Leaving legacy mode, unmounting, or changing the batch configuration or loading callback discards pending work; replacing only the callback does not trigger another initial load.
+An immediate API sort or fallback reload uses the current search text and supersedes an undispatched search. A custom `onReload()` does not itself cancel a pending search because it receives no query. Replacing `setLoading` with another function keeps the original debounce deadline and dispatches through the latest committed callback; it does not trigger another initial load. Removing the callback, leaving legacy mode, unmounting, or changing the batch size or search persistence key cancels pending work.
 
 The table does not await callbacks, abort fetches already started by your code, surface errors, or protect against out-of-order responses. Handle those in your application.
 

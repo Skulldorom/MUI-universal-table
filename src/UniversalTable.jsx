@@ -111,6 +111,7 @@ export default function UniversalTable({
   const { selected, clearSelection, handleSelectAllClick, handleClick } =
     useSelectableRows({
       rows,
+      clientSource: selectRows && selectID && !serverPagination ? entries : null,
       selectRows,
       scope: selectionScope,
       pageScoped: serverPagination,

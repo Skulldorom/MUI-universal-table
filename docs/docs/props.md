@@ -134,7 +134,7 @@
 
 ### `selectID`
 
-`string` · required at runtime if `selectRows` is enabled with server pagination. Names a property containing a stable, unique string or numeric ID. Used for selection and React row identity. Without it, client callbacks receive zero-based indices into the supplied `data` array, unaffected by filtering, sorting, or pagination. Replacing that array clears fallback selection; keep it immutable and use stable explicit IDs to retain selection across refreshes.
+`string` · required at runtime if `selectRows` is enabled with server pagination. Names a property containing a stable, unique string or numeric ID. Used for selection and React row identity. Without it, client callbacks receive zero-based indices into the supplied `data` array, unaffected by filtering, sorting, or pagination. Replacing that array clears fallback selection. With stable explicit IDs, a client refresh retains selections still present in the supplied data and drops removed IDs. Server pagination retains IDs across pages.
 
 ### `selectIcon`
 

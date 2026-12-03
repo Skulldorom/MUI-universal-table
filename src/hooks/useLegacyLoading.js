@@ -11,27 +11,28 @@ export default function useLegacyLoading({ pages, setLoading, searchTerm, order,
     timerRef.current = null;
   }, []);
 
-  // Callback replacement invalidates work captured by the old callback, but
-  // does not itself reload (inline callbacks are common). A different batch
-  // size, persistence key, or entry into legacy mode does load a new batch.
-  useCommittedEffect(() => cancel, [cancel, pages, setLoading, storageKey]);
-  const latestSortRef = React.useRef({ order, orderBy });
+  const canLoad = typeof setLoading === "function";
+  // Only a change of scope or callback availability invalidates the timer.
+  // Inline callbacks can change on every commit without moving the deadline.
+  useCommittedEffect(() => cancel, [cancel, pages, canLoad, storageKey]);
+  const latestRef = React.useRef(null);
   useCommittedEffect(() => {
-    latestSortRef.current = { order, orderBy };
-  }, [order, orderBy]);
+    // Do not expose callbacks from interrupted or suspended renders.
+    latestRef.current = canLoad ? { setLoading, order, orderBy, pages } : null;
+  }, [canLoad, setLoading, order, orderBy, pages]);
 
   const request = React.useCallback((payload) => {
     cancel();
-    setLoading?.(payload);
-  }, [cancel, setLoading]);
+    latestRef.current?.setLoading(payload);
+  }, [cancel]);
 
   const scheduleSearch = (term) => {
     cancel();
-    if (typeof setLoading !== "function") return;
+    if (!canLoad) return;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      const latest = latestSortRef.current;
-      setLoading({ searchTerm: term, column: latest.orderBy, direction: latest.order, pages });
+      const latest = latestRef.current;
+      latest?.setLoading({ searchTerm: term, column: latest.orderBy, direction: latest.order, pages: latest.pages });
     }, 500);
   };
 
