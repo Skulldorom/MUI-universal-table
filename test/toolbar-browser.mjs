@@ -137,6 +137,66 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
       console.log("Toolbar slots activate containment when content grows after mount.");
+
+      await narrow.getByRole("button", { name: "Shrink actions" }).click();
+      await narrow.getByText("Grown actions").waitFor({ state: "detached" });
+      await narrow.waitForFunction(() => {
+        const slot = [...document.querySelectorAll("button")]
+          .find((candidate) => candidate.textContent === "Grow actions")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "visible"
+          && slot.scrollWidth <= slot.clientWidth + 1;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      await narrow.getByRole("button", { name: "Grow actions" }).click();
+      await narrow.getByText("Grown actions").waitFor();
+      await narrow.waitForFunction(() => {
+        const slot = [...document.querySelectorAll("div")]
+          .find((candidate) => candidate.textContent === "Grown actions")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      await narrow.getByRole("button", { name: "Shrink actions" }).click();
+      await narrow.getByText("Grown actions").waitFor({ state: "detached" });
+      console.log("Toolbar containment deactivates when descendants shrink or are removed.");
+
+      await narrow.goto(`${url}?compact&intrinsic`);
+      const intrinsic = narrow.locator("#intrinsic-target");
+      await intrinsic.waitFor();
+      const intrinsicSlot = intrinsic.locator("..");
+      assert.equal(await intrinsicSlot.evaluate((element) => getComputedStyle(element).overflowX), "visible");
+      await intrinsic.evaluate((element) => element.animate(
+        [{ width: "40px" }, { width: "900px" }],
+        { duration: 200, fill: "forwards" },
+      ).finished);
+      await narrow.waitForFunction(() => {
+        const slot = document.querySelector("#intrinsic-target")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
+      await intrinsic.evaluate((element) => element.animate(
+        [{ width: "900px" }, { width: "40px" }],
+        { duration: 200, fill: "forwards" },
+      ).finished);
+      await narrow.waitForFunction(() => {
+        const slot = document.querySelector("#intrinsic-target")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "visible"
+          && slot.scrollWidth <= slot.clientWidth + 1;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      console.log("Intrinsic descendant resizes toggle containment without DOM mutations.");
+
+      await narrow.goto(`${url}?compact&image`);
+      const delayedImage = narrow.locator("#delayed-image");
+      await delayedImage.waitFor();
+      await narrow.waitForFunction(() => document.querySelector("#delayed-image")?.naturalWidth === 900);
+      await narrow.waitForFunction(() => {
+        const slot = document.querySelector("#delayed-image")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      assert.equal(await delayedImage.evaluate((element) => element.getBoundingClientRect().width), 900);
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
+      console.log("Delayed image growth activates containment locally.");
     } finally {
       await narrow.close();
     }
@@ -276,6 +336,37 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       }
     }
 
+    for (const width of [1280, 320]) {
+      for (const [variant, hasTitle] of [["bare", false], ["title-only", true]]) {
+        const empty = await browser.newPage({ viewport: { width, height: viewportHeight } });
+        try {
+          await empty.goto(`${url}?variant=${variant}`);
+          const table = empty.getByRole("table").first();
+          await table.waitFor();
+          const title = empty.getByRole("heading", { name: "Orders" });
+          assert.equal(await title.count(), hasTitle ? 1 : 0);
+          assert.equal(await empty.locator(".MuiToolbar-root:not(.MuiTablePagination-toolbar)").count(), 0,
+            `${variant} renders no toolbar`);
+          assert.equal(await empty.getByRole("textbox", { name: "Search" }).count(), 0);
+          assert.equal(await empty.getByRole("button", { name: "Reload", exact: true }).count(), 0);
+          assert.equal(await empty.getByRole("button", { name: "Export" }).count(), 0);
+          const paper = empty.locator(".MuiPaper-root").filter({ has: table });
+          const [paperBox, tableBox] = await Promise.all([paper.boundingBox(), table.boundingBox()]);
+          if (hasTitle) {
+            const titleBox = await title.boundingBox();
+            assert.ok(bottom(titleBox) <= tableBox.y, "title sits above the table");
+            assert.ok(tableBox.y - bottom(titleBox) < 24, "title-only toolbar adds no vertical row");
+          } else {
+            near(tableBox.y, paperBox.y, "bare table starts at the top of the paper");
+          }
+          assert.equal(await empty.evaluate(() => document.documentElement.scrollWidth), width);
+          console.log(`Legacy ${variant} toolbar leaves no vertical gap at ${width}px.`);
+        } finally {
+          await empty.close();
+        }
+      }
+    }
+
     const legacyActions = await browser.newPage({ viewport: { width: 320, height: viewportHeight } });
     try {
       await legacyActions.goto(`${url}?legacy&oversized`);
@@ -331,6 +422,7 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       ["search-only", { search: 1, reload: 0, export: 0 }],
       ["reload-only", { search: 0, reload: 1, export: 0 }],
       ["actions-only", { search: 0, reload: 0, export: 1 }],
+      ["content-only", { search: 0, reload: 0, export: 0 }],
       ["hidden", { search: 0, reload: 0, export: 0 }],
     ]) {
       const page = await browser.newPage({ viewport: { width: 320, height: viewportHeight } });
@@ -345,6 +437,11 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
           const action = page.getByRole("button", { name: "Export" });
           const actionBox = await action.boundingBox();
           assert.ok(bottom(await title.boundingBox()) <= actionBox.y);
+        }
+        if (variant === "content-only") {
+          const content = page.getByRole("button", { name: "Reset filters" });
+          const contentBox = await content.boundingBox();
+          assert.ok(bottom(await title.boundingBox()) <= contentBox.y);
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
         console.log(`Legacy ${variant} configuration renders without overflow.`);

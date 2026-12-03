@@ -52,6 +52,7 @@ export default function UniversalTable({
   const canSearch = !serverFiltering || typeof onSearchChange === "function";
   const canSortOnServer = serverSorting && typeof onSortChange === "function";
   const canReload = typeof onReload === "function" || typeof setLoading === "function";
+  const hasToolbarSlots = toolbarActions !== undefined || toolbarContent !== undefined;
   const async = typeof asyncPages === "number" && asyncPages > 0;
 
   if (async && (serverPagination || serverSorting || serverFiltering)) {
@@ -200,7 +201,7 @@ export default function UniversalTable({
         {name && (
           <TableTitle name={name} subTable={subTable} stacked={toolbarLayout === "stacked"} />
         )}
-        {showToolbar && (
+        {showToolbar && (hasToolbarSlots || canSearch || canReload) && (
           <TableToolbarContent
             layout={toolbarLayout}
             actions={toolbarActions}

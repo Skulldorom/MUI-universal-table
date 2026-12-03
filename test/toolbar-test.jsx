@@ -23,6 +23,33 @@ test("default toolbar retains the legacy title, reload and compact search", () =
   expect(heading.closest(".MuiToolbar-root")).toBeNull();
 });
 
+test("legacy toolbar is omitted when no title, search, reload or slots are available", () => {
+  render(<UniversalTable {...props} showPagination={false} filterMode="server" />);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+  expect(document.querySelector(".MuiToolbar-root")).toBeNull();
+  expect(screen.getByRole("table").closest(".MuiPaper-root").children).toHaveLength(1);
+});
+
+test("legacy title without built-in controls renders no empty toolbar", () => {
+  render(<UniversalTable {...props} name="Title only" showPagination={false} filterMode="server" />);
+  expect(screen.getByRole("heading", { name: "Title only" })).toBeInTheDocument();
+  expect(document.querySelector(".MuiToolbar-root")).toBeNull();
+  const paper = screen.getByRole("table").closest(".MuiPaper-root");
+  expect(paper.children).toHaveLength(2);
+  renderedBefore(screen.getByRole("heading", { name: "Title only" }), screen.getByRole("table"));
+});
+
+test.each([
+  ["search only", { filterMode: "client" }],
+  ["reload only", { onReload: () => {} }],
+])("legacy %s keeps the toolbar", (_, extraProps) => {
+  render(<UniversalTable {...props} name="Legacy" showPagination={false} {...extraProps} />);
+  expect(document.querySelector(".MuiToolbar-root")).not.toBeNull();
+  expect(screen.getByRole("heading", { name: "Legacy" })).toBeInTheDocument();
+});
+
 test.each(["legacy", "stacked"])("%s slots do not need built-in controls and respect showToolbar", async (toolbarLayout) => {
   const user = userEvent.setup();
   const onAction = jest.fn();
@@ -187,4 +214,34 @@ test("legacy custom actions keep the original title and control order", () => {
   expect(action.closest(".MuiToolbar-root")).toContainElement(reload);
   expect(action.closest(".MuiToolbar-root")).toContainElement(search);
   expect(heading.closest(".MuiToolbar-root")).toBeNull();
+});
+
+test("toolbar overflow observers disconnect on unmount", () => {
+  const observed = [];
+  const resizeDisconnects = jest.fn();
+  let mutationDisconnects = 0;
+  const OriginalResizeObserver = global.ResizeObserver;
+  const OriginalMutationObserver = global.MutationObserver;
+  global.ResizeObserver = class {
+    observe(element) { observed.push(element); }
+    unobserve() {}
+    disconnect() { resizeDisconnects(); }
+  };
+  global.MutationObserver = class {
+    observe() {}
+    disconnect() { mutationDisconnects += 1; }
+    takeRecords() { return []; }
+  };
+  try {
+    const { unmount } = render(<UniversalTable {...props} name="Slots" showPagination={false}
+      filterMode="server" toolbarActions={<button>Export</button>}
+      toolbarContent={<span>Content</span>} />);
+    expect(observed.length).toBeGreaterThan(0);
+    unmount();
+    expect(resizeDisconnects).toHaveBeenCalled();
+    expect(mutationDisconnects).toBeGreaterThan(0);
+  } finally {
+    global.ResizeObserver = OriginalResizeObserver;
+    global.MutationObserver = OriginalMutationObserver;
+  }
 });

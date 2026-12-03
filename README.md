@@ -105,7 +105,7 @@ function MyTable() {
 
 The title gets its own row. Custom actions precede reload, and search fills the remaining space. When the **table container** gets too narrow, actions can wrap and search takes a full-width row. `toolbarContent` adds a full-width row below the controls; table data still scrolls horizontally as before.
 
-Omit `toolbarLayout` to keep the legacy layout. `showToolbar={false}` hides built-in controls and both slots, but leaves the title. Nested tables default to hidden controls. Slots do not require search or reload to be available. See the [toolbar guide](https://skulldorom.github.io/MUI-universal-table/docs/toolbar) for dropdowns, an expandable filter panel, and controlled server pagination.
+Omit `toolbarLayout` to keep the legacy layout. `showToolbar={false}` hides built-in controls and both slots, but leaves the title. Nested tables default to hidden controls. Slots do not require search or reload to be available. When no search, reload, or slot content exists, no toolbar row renders; the title still renders on its own. See the [toolbar guide](https://skulldorom.github.io/MUI-universal-table/docs/toolbar) for dropdowns, an expandable filter panel, and controlled server pagination.
 
 ## Controlled server-side pagination
 

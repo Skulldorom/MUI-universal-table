@@ -32,8 +32,10 @@ function OverflowSlot({ children, sx, ...rest }) {
     }
     let frame = 0;
     let frameIsTimeout = false;
+    let resizeObserver = null;
+    const observed = new Set();
 
-    const outOfFlow = (node) => {
+    function outOfFlow(node) {
       let current = node;
       while (current && current !== element) {
         const { position } = window.getComputedStyle(current);
@@ -43,21 +45,50 @@ function OverflowSlot({ children, sx, ...rest }) {
         current = current.parentElement;
       }
       return false;
-    };
+    }
 
-    const measure = () => {
+    function isInFlow(node) {
+      return node.getClientRects().length > 0 && !outOfFlow(node);
+    }
+
+    // Keep one ResizeObserver on every in-flow descendant so intrinsic changes
+    // (images loading, fonts swapping, stylesheet updates) are detected even
+    // when neither the slot nor the DOM attributes change.
+    function reconcileObserved() {
+      if (!resizeObserver) {
+        return;
+      }
+      const next = new Set();
+      for (const child of element.querySelectorAll("*")) {
+        if (isInFlow(child)) {
+          next.add(child);
+        }
+      }
+      for (const child of observed) {
+        if (!next.has(child)) {
+          resizeObserver.unobserve(child);
+          observed.delete(child);
+        }
+      }
+      for (const child of next) {
+        if (!observed.has(child)) {
+          resizeObserver.observe(child);
+          observed.add(child);
+        }
+      }
+    }
+
+    function measure() {
       frame = 0;
       frameIsTimeout = false;
+      reconcileObserved();
       const slotRect = element.getBoundingClientRect();
       const left = slotRect.left + element.clientLeft;
       const right = left + element.clientWidth;
       let overflowing = false;
-      for (const child of element.querySelectorAll("*")) {
+      for (const child of observed) {
         // Overlays are allowed to paint outside the slot; only in-flow content
         // makes the slot scroll.
-        if (child.getClientRects().length === 0 || outOfFlow(child)) {
-          continue;
-        }
         const rect = child.getBoundingClientRect();
         if (rect.width > 0 && (rect.right > right + 1 || rect.left < left - 1)) {
           overflowing = true;
@@ -65,7 +96,7 @@ function OverflowSlot({ children, sx, ...rest }) {
         }
       }
       setScrollable(overflowing);
-    };
+    }
 
     const schedule = () => {
       if (frame) {
@@ -77,18 +108,26 @@ function OverflowSlot({ children, sx, ...rest }) {
       frameIsTimeout = typeof requestAnimationFrame !== "function";
     };
 
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(schedule);
+      resizeObserver.observe(element);
+    }
     measure();
-    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
-    resizeObserver?.observe(element);
     const mutationObserver = typeof MutationObserver === "function"
       ? new MutationObserver(schedule)
       : null;
-    mutationObserver?.observe(element, { childList: true, subtree: true, attributes: true });
+    mutationObserver?.observe(element, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
     window.addEventListener("resize", schedule);
     return () => {
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       window.removeEventListener("resize", schedule);
+      observed.clear();
       if (frame) {
         if (frameIsTimeout) clearTimeout(frame);
         else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
@@ -198,18 +237,20 @@ function TableToolbarContent({
     )
   ) : legacyOriginal ? (
     // Keep the original rendering path for consumers that do not use the new props.
-    <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
-      <Stack
-        spacing={2}
-        direction={{ xs: "column", md: "row" }}
-        sx={{ width: "100%", alignItems: { xs: "flex-start", md: "center" } }}
-      >
-        <Box sx={{ flex: "1 1 100%" }} id="tableTitle">
-          <ReloadBtn onReload={onReload} loading={reloadBtnLoading} />
-        </Box>
-        {search}
-      </Stack>
-    </Toolbar>
+    (search || reload) && (
+      <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
+        <Stack
+          spacing={2}
+          direction={{ xs: "column", md: "row" }}
+          sx={{ width: "100%", alignItems: { xs: "flex-start", md: "center" } }}
+        >
+          <Box sx={{ flex: "1 1 100%" }} id="tableTitle">
+            <ReloadBtn onReload={onReload} loading={reloadBtnLoading} />
+          </Box>
+          {search}
+        </Stack>
+      </Toolbar>
+    )
   ) : (search || reload) ? (
     <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
       <Stack
