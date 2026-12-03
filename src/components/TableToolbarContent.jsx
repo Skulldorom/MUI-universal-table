@@ -30,17 +30,70 @@ function OverflowSlot({ children, sx, ...rest }) {
     if (!element) {
       return undefined;
     }
-    const measure = () => {
-      setScrollable(element.scrollWidth > element.clientWidth + 1);
+    let frame = 0;
+    let frameIsTimeout = false;
+
+    const outOfFlow = (node) => {
+      let current = node;
+      while (current && current !== element) {
+        const { position } = window.getComputedStyle(current);
+        if (position === "absolute" || position === "fixed") {
+          return true;
+        }
+        current = current.parentElement;
+      }
+      return false;
     };
+
+    const measure = () => {
+      frame = 0;
+      frameIsTimeout = false;
+      const slotRect = element.getBoundingClientRect();
+      const left = slotRect.left + element.clientLeft;
+      const right = left + element.clientWidth;
+      let overflowing = false;
+      for (const child of element.querySelectorAll("*")) {
+        // Overlays are allowed to paint outside the slot; only in-flow content
+        // makes the slot scroll.
+        if (child.getClientRects().length === 0 || outOfFlow(child)) {
+          continue;
+        }
+        const rect = child.getBoundingClientRect();
+        if (rect.width > 0 && (rect.right > right + 1 || rect.left < left - 1)) {
+          overflowing = true;
+          break;
+        }
+      }
+      setScrollable(overflowing);
+    };
+
+    const schedule = () => {
+      if (frame) {
+        return;
+      }
+      frame = typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(measure)
+        : setTimeout(measure, 0);
+      frameIsTimeout = typeof requestAnimationFrame !== "function";
+    };
+
     measure();
-    if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(measure);
-      observer.observe(element);
-      return () => observer.disconnect();
-    }
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    resizeObserver?.observe(element);
+    const mutationObserver = typeof MutationObserver === "function"
+      ? new MutationObserver(schedule)
+      : null;
+    mutationObserver?.observe(element, { childList: true, subtree: true, attributes: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", schedule);
+      if (frame) {
+        if (frameIsTimeout) clearTimeout(frame);
+        else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+      }
+    };
   }, []);
 
   return (

@@ -58,26 +58,22 @@ jobs:
     needs: compatibility-matrix
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
+      - uses: actions/checkout@v7
+
       - name: Validate the complete compatibility matrix
         env:
+          GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          node -e '
-            const results = JSON.parse(process.env.NEEDS);
-            const entries = Object.entries(results);
-            const failures = entries.filter(([, job]) => job.result !== "success");
-            if (entries.length === 0) {
-              console.error("Compatibility aggregate received no matrix results.");
-              process.exit(1);
-            }
-            if (failures.length > 0) {
-              console.error("Compatibility matrix did not succeed:",
-                failures.map(([id, job]) => `${id}=${job.result}`).join(", "));
-              process.exit(1);
-            }
-            console.log("All compatibility matrix jobs succeeded:", entries.map(([id]) => id).join(", "));
-          '
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: node .github/release/compatibility.mjs
 
   general-tests:
     name: General tests

@@ -105,21 +105,38 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       const fixture = narrow.locator("#fixture");
       const action = narrow.getByRole("button", { name: "Oversized action" });
       await action.waitFor();
+      assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
       await narrow.waitForFunction(() => {
         const button = [...document.querySelectorAll("button")]
           .find((candidate) => candidate.textContent === "Oversized action");
-        return button?.parentElement?.scrollWidth > button.parentElement.clientWidth;
+        const slot = button?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
       });
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.ok(await action.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
       await narrow.getByRole("button", { name: "Advanced filters" }).click();
       const panel = narrow.getByRole("region", { name: "Advanced filters" });
       await panel.waitFor();
-      await narrow.waitForFunction(() => document.querySelector("#advanced-filters")
-        ?.parentElement?.scrollWidth > document.querySelector("#advanced-filters").parentElement.clientWidth);
+      await narrow.waitForFunction(() => {
+        const slot = document.querySelector("#advanced-filters")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.ok(await panel.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
       console.log("Oversized consumer controls scroll locally without widening the table.");
+
+      await narrow.goto(`${url}?compact&growth`);
+      const grow = narrow.getByRole("button", { name: "Grow actions" });
+      await grow.click();
+      await narrow.getByText("Grown actions").waitFor();
+      await narrow.waitForFunction(() => {
+        const slot = [...document.querySelectorAll("div")]
+          .find((candidate) => candidate.textContent === "Grown actions")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
+      console.log("Toolbar slots activate containment when content grows after mount.");
     } finally {
       await narrow.close();
     }
@@ -160,6 +177,45 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       }), true, "non-portalled overlay is not clipped by a normal toolbar slot");
       assert.deepEqual(overlayErrors, []);
       console.log("Portalled and non-portalled toolbar overlays remain visible.");
+
+      await overlays.goto(`${url}?compact&variant=overlay&oversized`);
+      const oversizedAction = overlays.getByRole("button", { name: "Oversized action" });
+      await oversizedAction.waitFor();
+      const oversizedSlot = oversizedAction.locator("..");
+      await overlays.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")]
+          .find((candidate) => candidate.textContent === "Oversized action");
+        const slot = button?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      await overlays.getByRole("button", { name: "Open menu" }).click();
+      const oversizedPortalled = overlays.getByRole("menuitem", { name: "Portalled menu item" });
+      await oversizedPortalled.waitFor();
+      const oversizedPortalledBox = await oversizedPortalled.boundingBox();
+      assert.ok(oversizedPortalledBox.width > 0 && oversizedPortalledBox.height > 0);
+      assert.equal(await oversizedPortalled.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 4, rect.top + 4);
+        return element === hit || element.contains(hit);
+      }), true, "portalled overlay remains visible even when its slot is oversized");
+      await overlays.keyboard.press("Escape");
+      await oversizedPortalled.waitFor({ state: "detached" });
+
+      await overlays.getByRole("button", { name: "Inline menu" }).click();
+      const oversizedInline = overlays.getByRole("menu", { name: "Inline overlay" });
+      await oversizedInline.waitFor();
+      const [slotBox, oversizedInlineBox] = await Promise.all([
+        oversizedSlot.boundingBox(), oversizedInline.boundingBox(),
+      ]);
+      assert.ok(bottom(oversizedInlineBox) > bottom(slotBox) + 2,
+        "non-portalled overlay extends beyond the oversized scroll container");
+      assert.equal(await oversizedSlot.evaluate((element) => getComputedStyle(element).overflowX), "auto");
+      assert.equal(await oversizedInline.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 4, rect.bottom - 4);
+        return element === hit || element.contains(hit);
+      }), false, "oversized slot clips non-portalled overlays by design");
+      console.log("Portalled overlays survive oversized slots; non-portalled clipping is asserted and documented.");
     } finally {
       await overlays.close();
     }
@@ -195,6 +251,28 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
         console.log(`Packed legacy toolbar preserves the original layout at ${width}px.`);
       } finally {
         await legacy.close();
+      }
+    }
+
+    for (const width of [1280, 320]) {
+      const original = await browser.newPage({ viewport: { width, height: viewportHeight } });
+      try {
+        await original.goto(`${url}?variant=original`);
+        const title = original.getByRole("heading", { name: "Orders" });
+        const toolbar = original.locator(".MuiToolbar-root:not(.MuiTablePagination-toolbar)");
+        const reload = original.getByRole("button", { name: "Reload", exact: true });
+        const search = original.getByRole("textbox", { name: "Search" });
+        await search.waitFor();
+        assert.equal(await reload.count(), 1);
+        assert.equal(await original.getByRole("button", { name: "Export" }).count(), 0);
+        assert.equal(await original.getByRole("button", { name: "Advanced filters" }).count(), 0);
+        const [t, toolbarBox] = await Promise.all([title, toolbar].map((item) => item.boundingBox()));
+        const table = await original.getByRole("table", { name: "Orders" }).boundingBox();
+        assert.ok(bottom(t) <= toolbarBox.y && bottom(toolbarBox) <= table.y);
+        assert.equal(await original.evaluate(() => document.documentElement.scrollWidth), width);
+        console.log(`No-new-props legacy path renders its original toolbar at ${width}px.`);
+      } finally {
+        await original.close();
       }
     }
 

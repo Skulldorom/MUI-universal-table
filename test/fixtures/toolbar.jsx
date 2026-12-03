@@ -4,7 +4,7 @@ import { UniversalTable } from "mui-universal-table";
 
 const variants = new Set([
   "default", "plain", "search-only", "reload-only", "actions-only",
-  "hidden", "nested", "nested-hidden", "overlay",
+  "hidden", "nested", "nested-hidden", "overlay", "original",
 ]);
 
 export default function Orders() {
@@ -16,11 +16,14 @@ export default function Orders() {
   const [reloads, setReloads] = React.useState(0);
   const [menuAnchor, setMenuAnchor] = React.useState(null);
   const [inlineOpen, setInlineOpen] = React.useState(false);
+  const [grown, setGrown] = React.useState(false);
   const compact = params.has("compact");
   const oversized = params.has("oversized");
+  const growth = params.has("growth");
   const legacy = params.has("legacy");
   const requested = params.get("variant") ?? "default";
   const variant = variants.has(requested) ? requested : "default";
+  const original = variant === "original";
   const minimalist = variant === "search-only" || variant === "reload-only" || variant === "actions-only";
   const hasActions = !["plain", "search-only", "reload-only"].includes(variant);
   const hasReload = !minimalist || variant === "reload-only";
@@ -33,6 +36,7 @@ export default function Orders() {
 
   const actions = variant === "overlay" ? (
     <>
+      {oversized && <button type="button" style={{ width: 900, flexShrink: 0 }}>Oversized action</button>}
       <Button onClick={(event) => setMenuAnchor(event.currentTarget)}>Open menu</Button>
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
         <MenuItem onClick={() => setMenuAnchor(null)}>Portalled menu item</MenuItem>
@@ -65,6 +69,8 @@ export default function Orders() {
   ) : (
     <>
       {oversized && <button type="button" style={{ width: 900, flexShrink: 0 }}>Oversized action</button>}
+      {growth && <Button onClick={() => setGrown(true)}>Grow actions</Button>}
+      {grown && <div style={{ width: 900, flexShrink: 0 }}>Grown actions</div>}
       {advanced && (
         <Button sx={{ minWidth: 152 }} aria-expanded={open} aria-controls={open ? "advanced-filters" : undefined}
           onClick={() => setOpen(!open)}>
@@ -84,21 +90,26 @@ export default function Orders() {
     </>
   );
 
+  const toolbarContent = advanced && open ? (
+    <section id="advanced-filters" aria-label="Advanced filters">
+      {oversized && <div style={{ width: 900 }}>Wide filter panel</div>}
+      <label>Reference <input /></label>
+    </section>
+  ) : null;
+  const toolbarProps = original ? {} : {
+    toolbarLayout: legacy ? "legacy" : "stacked",
+    toolbarActions: hasActions ? actions : undefined,
+    toolbarContent,
+  };
+
   return (
     <main id="fixture" style={{ maxWidth: compact ? 340 : undefined, display: "grid" }}>
       <UniversalTable
         name="Orders"
-        toolbarLayout={legacy ? "legacy" : "stacked"}
+        {...toolbarProps}
         subTable={nested}
         showToolbar={showToolbar}
         filterMode={minimalist ? "server" : undefined}
-        toolbarActions={hasActions ? actions : undefined}
-        toolbarContent={advanced && open ? (
-          <section id="advanced-filters" aria-label="Advanced filters">
-            {oversized && <div style={{ width: 900 }}>Wide filter panel</div>}
-            <label>Reference <input /></label>
-          </section>
-        ) : null}
         onReload={hasReload ? () => setReloads(reloads + 1) : undefined}
         paginationMode="server"
         {...pagination}
