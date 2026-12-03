@@ -55,14 +55,21 @@ function OverflowSlot({ children, sx, ...rest }) {
     // (images loading, fonts swapping, stylesheet updates) are detected even
     // when neither the slot nor the DOM attributes change.
     function reconcileObserved() {
-      if (!resizeObserver) {
-        return;
-      }
       const next = new Set();
       for (const child of element.querySelectorAll("*")) {
         if (isInFlow(child)) {
           next.add(child);
         }
+      }
+      if (!resizeObserver) {
+        // Without ResizeObserver, keep the measured set populated so the
+        // initial measurement and MutationObserver fallback still contain
+        // oversized content.
+        observed.clear();
+        for (const child of next) {
+          observed.add(child);
+        }
+        return;
       }
       for (const child of observed) {
         if (!next.has(child)) {

@@ -197,6 +197,30 @@ export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
       console.log("Delayed image growth activates containment locally.");
+
+      await narrow.goto(`${url}?compact&oversized&noresize`);
+      assert.equal(await narrow.evaluate(() => typeof window.ResizeObserver), "undefined");
+      const fallbackAction = narrow.getByRole("button", { name: "Oversized action" });
+      await fallbackAction.waitFor();
+      await narrow.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")]
+          .find((candidate) => candidate.textContent === "Oversized action");
+        const slot = button?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 1280);
+
+      await narrow.goto(`${url}?compact&growth&noresize`);
+      await narrow.getByRole("button", { name: "Grow actions" }).click();
+      await narrow.getByText("Grown actions").waitFor();
+      await narrow.waitForFunction(() => {
+        const slot = [...document.querySelectorAll("div")]
+          .find((candidate) => candidate.textContent === "Grown actions")?.parentElement;
+        return slot && getComputedStyle(slot).overflowX === "auto" && slot.scrollWidth > slot.clientWidth;
+      });
+      assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
+      console.log("Containment works without ResizeObserver via initial and mutation measurement.");
     } finally {
       await narrow.close();
     }

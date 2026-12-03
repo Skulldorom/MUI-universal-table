@@ -54,6 +54,9 @@ import Orders from "./Toolbar.jsx";
 ${reactMajor === "17" ? 'import { render } from "react-dom";' : 'import { createRoot } from "react-dom/client";'}
 const root = document.getElementById("root");
 document.body.style.margin = "0";
+if (location.search.includes("noresize")) {
+  delete window.ResizeObserver;
+}
 ${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<Orders />);'}
 `);
 
