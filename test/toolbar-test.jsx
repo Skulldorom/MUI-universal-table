@@ -136,7 +136,7 @@ test("stacked reload respects loading and preserves selection and bulk actions",
   fireEvent.click(reload);
   expect(onReload).not.toHaveBeenCalled();
   rerender(<UniversalTable {...tableProps} />);
-  const checkbox = screen.getByRole("checkbox", { name: "Example row" }).querySelector("input");
+  const checkbox = screen.getByRole("checkbox", { name: "Select row 1" });
   await user.click(checkbox);
   await user.click(reload);
   expect(onReload).toHaveBeenCalledTimes(1);
