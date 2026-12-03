@@ -10,9 +10,10 @@ import {
 import { Clear, Search } from "@mui/icons-material";
 import PropTypes from "prop-types";
 
-export default function FancySearch({ value, onSubmit }) {
+export default function FancySearch({ value, onSubmit, fullWidth }) {
   const [hover, setHover] = React.useState(Boolean(value));
-  const expanded = hover || Boolean(value);
+  const expanded = fullWidth || hover || Boolean(value);
+  const inputRef = React.useRef(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -38,16 +39,23 @@ export default function FancySearch({ value, onSubmit }) {
           alignItems: "center",
           transition: "all 0.5s ease-in-out",
           p: expanded ? 1 : 0.5,
-          width: "fit-content",
+          width: fullWidth ? "100%" : "fit-content",
+          ...(fullWidth && {
+            boxSizing: "border-box",
+            minWidth: 0,
+            "&:focus-within": { outline: "2px solid currentColor", outlineOffset: "2px" },
+          }),
           border: (theme) => `1px solid ${theme.palette.divider}`,
-          mb: 1,
+          mb: fullWidth ? 0 : 1,
         }}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={handleEndHover}
-        onKeyDown={(e) => e.key === "Enter" && handleSubmit(e)}
+        onKeyDown={fullWidth ? undefined : (e) => e.key === "Enter" && handleSubmit(e)}
       >
         <InputBase
           placeholder="Search"
+          inputProps={fullWidth ? { "aria-label": "Search" } : undefined}
+          inputRef={fullWidth ? inputRef : undefined}
           value={value}
           onChange={(e) => {
             isUserTypingRef.current = true;
@@ -56,6 +64,7 @@ export default function FancySearch({ value, onSubmit }) {
           sx={{
             ml: 1,
             width: expanded ? "100%" : 0,
+            ...(fullWidth && { flex: "1 1 0", minWidth: 0 }),
             transition: "width 0.5s ease-in-out",
             ...(expanded ? {} : { margin: 0 }),
           }}
@@ -65,9 +74,11 @@ export default function FancySearch({ value, onSubmit }) {
         <Collapse in={Boolean(value)} orientation="horizontal" unmountOnExit>
           <Stack direction="row" spacing={0} sx={{ mr: 3, alignItems: "center" }}>
             <IconButton
+              aria-label={fullWidth ? "Clear search" : undefined}
               onClick={() => {
                 isUserTypingRef.current = false;
-                // Immediately clear instead of waiting for the debounce
+                // The clear control unmounts once the search is empty.
+                if (fullWidth) inputRef.current?.focus();
                 onSubmit("");
               }}
             >
@@ -77,7 +88,11 @@ export default function FancySearch({ value, onSubmit }) {
           </Stack>
         </Collapse>
 
-        <IconButton onClick={handleSubmit} type="submit">
+        <IconButton
+          aria-label={fullWidth ? "Submit search" : undefined}
+          onClick={fullWidth ? undefined : handleSubmit}
+          type="submit"
+        >
           <Search />
         </IconButton>
       </Paper>
@@ -88,4 +103,5 @@ export default function FancySearch({ value, onSubmit }) {
 FancySearch.propTypes = {
   value: PropTypes.string,
   onSubmit: PropTypes.func.isRequired,
+  fullWidth: PropTypes.bool,
 };

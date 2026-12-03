@@ -1,5 +1,5 @@
 /* eslint-disable no-unused-vars */
-import { FC, ReactElement } from "react";
+import { FC, ReactElement, ReactNode } from "react";
 
 export interface TableRowData {
   [key: string]: unknown;
@@ -68,8 +68,14 @@ interface UniversalTableCommonProps {
   subTable?: boolean;
   /** Defaults to !subTable. In client mode, false displays all matching rows. */
   showPagination?: boolean;
-  /** Defaults to !subTable. */
+  /** Defaults to !subTable. Hides controls and toolbar content, not the title. */
   showToolbar?: boolean;
+  /** Defaults to "legacy". "stacked" places the title above responsive controls. */
+  toolbarLayout?: "legacy" | "stacked";
+  /** Consumer-owned controls displayed before the built-in reload button. */
+  toolbarActions?: ReactNode;
+  /** Optional full-width content below the controls. */
+  toolbarContent?: ReactNode;
   /** Hide badges on expandable rows */
   hideBadge?: boolean;
   /** Enable row selection */

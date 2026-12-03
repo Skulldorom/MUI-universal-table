@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import FancySearch from "./FancySearch";
 
 function SearchArea(props) {
-  const { current, setFinalVal, searchName, persistSearch } = props;
+  const { current, setFinalVal, searchName, persistSearch, fullWidth } = props;
 
   const searchVal = React.useMemo(() => {
     if (current !== undefined && current !== null) return current;
@@ -15,7 +15,7 @@ function SearchArea(props) {
 
   return (
     <div key="SearchArea">
-      <FancySearch value={searchVal} onSubmit={setFinalVal} />
+      <FancySearch value={searchVal} onSubmit={setFinalVal} fullWidth={fullWidth} />
     </div>
   );
 }
@@ -26,6 +26,7 @@ SearchArea.propTypes = {
   searchName: PropTypes.string,
   /** Persist search term to sessionStorage (requires searchName). Default: false */
   persistSearch: PropTypes.bool,
+  fullWidth: PropTypes.bool,
 };
 
 export default SearchArea;

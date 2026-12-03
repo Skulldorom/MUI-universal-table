@@ -1,0 +1,116 @@
+import React from "react";
+import { jest } from "@jest/globals";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import UniversalTable from "../src/UniversalTable";
+
+const data = [{ id: 1, name: "Example row" }];
+const headers = [{ id: "name", label: "Name", searchable: true }];
+const props = { data, headers };
+
+function renderedBefore(first, second) {
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
+
+test("default toolbar retains the legacy title, reload and compact search", () => {
+  render(<UniversalTable {...props} name="Legacy" onReload={() => {}} />);
+  const heading = screen.getByRole("heading", { name: "Legacy" });
+  const reload = screen.getByRole("button", { name: "Reload" });
+  const search = screen.getByPlaceholderText("Search");
+  renderedBefore(heading, reload);
+  renderedBefore(reload, search);
+  expect(reload.closest(".MuiToolbar-root")).toContainElement(search);
+  expect(heading.closest(".MuiToolbar-root")).toBeNull();
+});
+
+test.each(["legacy", "stacked"])("%s slots do not need built-in controls and respect showToolbar", async (toolbarLayout) => {
+  const user = userEvent.setup();
+  const onAction = jest.fn();
+  const toolbarProps = { ...props, name: "Actions", toolbarLayout, filterMode: "server",
+    toolbarActions: <button onClick={onAction}>Export</button>,
+    toolbarContent: <label>Reference <input /></label> };
+  const { rerender } = render(<UniversalTable {...toolbarProps} />);
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Export" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(onAction).toHaveBeenCalledTimes(1);
+  renderedBefore(screen.getByRole("button", { name: "Export" }), screen.getByLabelText("Reference"));
+  expect(screen.queryByPlaceholderText("Search")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+  rerender(<UniversalTable {...toolbarProps} onReload={() => {}} onSearchChange={() => {}} showToolbar={false} />);
+  expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Reference")).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText("Search")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Actions" })).toBeInTheDocument();
+});
+
+test.each([
+  ["search only", { filterMode: "client" }, "textbox", "Search"],
+  ["reload only", { onReload: () => {} }, "button", "Reload"],
+  ["title only", { name: "Title" }, "heading", "Title"],
+  ["content only", { toolbarContent: <button>Reset</button> }, "button", "Reset"],
+  ["empty", {}, null, null],
+])("stacked %s renders no unused rows", (_, extraProps, role, name) => {
+  render(<UniversalTable {...props} showPagination={false} filterMode="server" toolbarLayout="stacked" {...extraProps} />);
+  const table = screen.getByRole("table");
+  const expectedRows = role ? [screen.getByRole(role, name ? { name } : undefined)] : [];
+  const rows = [...table.closest(".MuiPaper-root").children];
+  expect(rows).toHaveLength(1 + expectedRows.length);
+  for (const row of expectedRows) renderedBefore(row, table);
+});
+
+test("nested toolbar visibility defaults to off; enabling it does not enable pagination", () => {
+  const nested = { ...props, name: "Nested", subTable: true, toolbarLayout: "stacked",
+    toolbarActions: <button>Export</button>, onReload: () => {} };
+  const { rerender } = render(<UniversalTable {...nested} />);
+  expect(screen.getByRole("heading", { name: "Nested", level: 6 })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
+  rerender(<UniversalTable {...nested} showToolbar />);
+  expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Search" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Go to next page" })).not.toBeInTheDocument();
+});
+
+test("stacked reload respects loading and preserves selection and bulk actions", async () => {
+  const user = userEvent.setup();
+  const onReload = jest.fn();
+  const onSelection = jest.fn();
+  const tableProps = { ...props, selectRows: true, selectID: "id", toolbarLayout: "stacked",
+    toolbarActions: <button>Export</button>, onReload, onSelection };
+  const { rerender } = render(<UniversalTable {...tableProps} reloadBtnLoading />);
+  const reload = screen.getByRole("button", { name: "Reload" });
+  expect(reload).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+  fireEvent.click(reload);
+  expect(onReload).not.toHaveBeenCalled();
+  rerender(<UniversalTable {...tableProps} />);
+  const checkbox = screen.getByRole("checkbox", { name: "Example row" }).querySelector("input");
+  await user.click(checkbox);
+  await user.click(reload);
+  expect(onReload).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("1 selected")).toBeInTheDocument();
+  await user.click(screen.getByTestId("TaskIcon").closest("button"));
+  expect(onSelection).toHaveBeenCalledWith([1]);
+  expect(checkbox).not.toBeChecked();
+});
+
+test("stacked toolbar keeps the legacy async search debounce", () => {
+  jest.useFakeTimers();
+  try {
+    const setLoading = jest.fn();
+    render(<UniversalTable {...props} toolbarLayout="stacked" asyncPages={2} setLoading={setLoading} />);
+    expect(setLoading).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "A" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "AB" } });
+    act(() => jest.advanceTimersByTime(499));
+    expect(setLoading).toHaveBeenCalledTimes(1);
+    act(() => jest.advanceTimersByTime(1));
+    expect(setLoading).toHaveBeenCalledTimes(2);
+    expect(setLoading).toHaveBeenLastCalledWith({ searchTerm: "AB", direction: "asc", column: "", pages: 2 });
+  } finally {
+    jest.useRealTimers();
+  }
+});

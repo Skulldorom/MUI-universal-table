@@ -36,6 +36,9 @@ export default function UniversalTable({
   onPaginationChange,
   showPagination = !subTable,
   showToolbar = !subTable,
+  toolbarLayout = "legacy",
+  toolbarActions,
+  toolbarContent,
   sortingMode = paginationMode,
   sortModel,
   onSortChange,
@@ -186,6 +189,7 @@ export default function UniversalTable({
       <Paper
         sx={{
           ...(subTable && { boxShadow: "none" }),
+          ...(toolbarLayout === "stacked" && { minWidth: 0 }),
         }}
       >
         <TableSelectionBanner
@@ -193,9 +197,14 @@ export default function UniversalTable({
           onSelection={handleSelection}
           selectIcon={selectIcon}
         />
-        <TableTitle name={name} subTable={subTable} />
-        {showToolbar && (canSearch || canReload) && (
+        {(toolbarLayout !== "stacked" || name) && (
+          <TableTitle name={name} subTable={subTable} stacked={toolbarLayout === "stacked"} />
+        )}
+        {showToolbar && (
           <TableToolbarContent
+            layout={toolbarLayout}
+            actions={toolbarActions}
+            content={toolbarContent}
             onReload={canReload ? handleReload : undefined}
             reloadBtnLoading={reloadBtnLoading}
             searchTerm={searchTerm}
@@ -267,6 +276,9 @@ UniversalTable.propTypes = {
   onPaginationChange: PropTypes.func,
   showPagination: PropTypes.bool,
   showToolbar: PropTypes.bool,
+  toolbarLayout: PropTypes.oneOf(["legacy", "stacked"]),
+  toolbarActions: PropTypes.node,
+  toolbarContent: PropTypes.node,
   sortingMode: PropTypes.oneOf(["client", "server"]),
   sortModel: PropTypes.shape({
     column: PropTypes.string.isRequired,

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { UniversalTable } from "mui-universal-table";
-import { Chip, Avatar } from "@mui/material";
+import { Button, Chip, Avatar } from "@mui/material";
 import { Person, Business } from "@mui/icons-material";
 
 // Sample data
@@ -109,6 +109,7 @@ const headers = [
 export default function ComprehensiveExample() {
   const [loading, setLoading] = useState(false);
   const [selectedRows, setSelectedRows] = useState([]);
+  const [status, setStatus] = useState("all");
 
   const handleReload = () => {
     setLoading(true);
@@ -128,13 +129,30 @@ export default function ComprehensiveExample() {
     <div style={{ padding: 20 }}>
       <h1>MUI Universal Table - Comprehensive Example</h1>
 
-      <h2>Basic Table</h2>
+      <h2>Responsive Toolbar</h2>
       <UniversalTable
-        data={sampleData}
-        headers={headers.filter((h) => !h.subRow)} // Exclude sub-table for basic example
+        data={sampleData.filter((row) => status === "all" || row.status === status)}
+        headers={headers.filter((h) => !h.subRow)}
         name="Employee Directory"
         loading={loading}
-        setLoading={handleReload}
+        onReload={handleReload}
+        reloadBtnLoading={loading}
+        toolbarLayout="stacked"
+        toolbarActions={
+          <>
+            <label>
+              Status{" "}
+              <select value={status} onChange={(event) => setStatus(event.target.value)}>
+                <option value="all">All</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </label>
+            <Button onClick={() => setStatus("all")} disabled={status === "all"}>
+              Reset filter
+            </Button>
+          </>
+        }
       />
 
       <h2>Table with Row Selection</h2>

@@ -61,5 +61,8 @@ jobs:
       - name: Build and smoke-test package
         run: npm run test:smoke
 
-      - name: Build packed package in React/Vite consumer
-        run: npm run test:consumer
+      - name: Install Chromium for toolbar layout tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Build packed package and test toolbar in Chromium
+        run: TOOLBAR_BROWSER=1 npm run test:consumer

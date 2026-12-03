@@ -71,7 +71,10 @@ function MyTable() {
 | `onReload`         | `func`     | -            | Preferred reload callback — fires when the user clicks the reload button. Takes priority over `setLoading` for reload                                     |
 | `asyncPages`       | `number`   | -            | Positive page count enables legacy batch loading and requires `setLoading`. Cannot be combined with any controlled server mode |
 | `showPagination`   | `bool`     | `!subTable`  | Show the footer. If hidden in client mode, display all matching rows |
-| `showToolbar`      | `bool`     | `!subTable`  | Show the toolbar if search or reload is available |
+| `showToolbar`      | `bool`     | `!subTable`  | Show available controls and toolbar content; does not hide the title |
+| `toolbarLayout`    | `"legacy"` or `"stacked"` | `"legacy"` | Opt into responsive stacked controls |
+| `toolbarActions`   | `React.ReactNode` | — | Consumer-owned controls before reload |
+| `toolbarContent`   | `React.ReactNode` | — | Full-width content below controls |
 | `selectRows`       | `bool`     | `false`      | Enable row selection                                                                                                                                      |
 | `selectID`         | `string`   | -            | Property to use as unique identifier for selection                                                                                                        |
 | `onSelection`      | `(ids: unknown[]) => void \| Promise<void>` | - | Called by the selection banner's action, not by each checkbox. Selection clears after the callback returns or its promise resolves |
@@ -84,6 +87,23 @@ function MyTable() {
 | `selectIcon`       | `element`  | -            | Custom icon for selection action                                                                                                                          |
 | `pageSizeOptions`  | `number[]` | -            | Override default page size options (e.g. `[10, 25, 50]`)                                                                                                  |
 | `persistSearch`    | `bool`     | `false`      | Legacy storage option. The table does not currently save search terms; use parent state with controlled `searchTerm` to retain server searches |
+
+## Responsive toolbar
+
+```jsx
+<UniversalTable
+  name="Orders"
+  data={rows}
+  headers={headers}
+  toolbarLayout="stacked"
+  toolbarActions={<Button onClick={exportOrders}>Export</Button>}
+  onReload={reloadOrders}
+/>
+```
+
+The title gets its own row. Custom actions precede reload, and search fills the remaining space. When the **table container** gets too narrow, actions can wrap and search takes a full-width row. `toolbarContent` adds a full-width row below the controls; table data still scrolls horizontally as before.
+
+Omit `toolbarLayout` to keep the legacy layout. `showToolbar={false}` hides built-in controls and both slots, but leaves the title. Nested tables default to hidden controls. Slots do not require search or reload to be available. See the [toolbar guide](https://skulldorom.github.io/MUI-universal-table/docs/toolbar) for dropdowns, an expandable filter panel, and controlled server pagination.
 
 ## Controlled server-side pagination
 
@@ -184,5 +204,7 @@ npm run docs:build
 ```
 
 ## Contributing
+
+Run the packed consumer's Chromium toolbar tests with `npx playwright install chromium` followed by `TOOLBAR_BROWSER=1 npm run test:consumer`.
 
 Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.

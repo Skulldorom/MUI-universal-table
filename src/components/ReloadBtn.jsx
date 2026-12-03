@@ -20,6 +20,7 @@ function ReloadBtn({ loading, onReload }) {
       <Button
         variant="contained"
         color="primary"
+        aria-label="Reload"
         onClick={handleClick}
         disabled={loading}
       >
