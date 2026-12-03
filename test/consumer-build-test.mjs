@@ -74,6 +74,18 @@ ${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<
     cwd: workspace,
     stdio: "inherit",
   });
+
+  const expectedMajor = { react: reactMajor, "react-dom": reactMajor,
+    "@mui/material": muiVersion.match(/\d+/)[0], "@mui/icons-material": muiVersion.match(/\d+/)[0] };
+  const installed = {};
+  for (const [name, major] of Object.entries(expectedMajor)) {
+    const { version } = JSON.parse(await readFile(join(workspace, "node_modules", name, "package.json"), "utf8"));
+    if (version.split(".")[0] !== major) {
+      throw new Error(`Consumer installed ${name}@${version}, expected major ${major}`);
+    }
+    installed[name] = version;
+  }
+  console.log(`Verified consumer versions: ${Object.entries(installed).map(([name, version]) => `${name}@${version}`).join(", ")}`);
   const typeFixture = await readFile(join(root, "test/types/package-consumer.test.tsx"), "utf8");
   await writeFile(join(sourceDirectory, "typecheck.tsx"), typeFixture.replace(/\.\.\/\.\.\/src\/index\.(?:js|d\.ts)/g, "mui-universal-table"));
   execFileSync(join(root, "node_modules", ".bin", "tsc"), [
@@ -130,7 +142,7 @@ console.log("Packed package production runtime execution passed.");
     const server = await preview({ root: workspace, preview: { host: "127.0.0.1", port: 0 } });
     try {
       const { runToolbarBrowserTests } = await import("./toolbar-browser.mjs");
-      await runToolbarBrowserTests(`http://127.0.0.1:${server.httpServer.address().port}/`);
+      await runToolbarBrowserTests(`http://127.0.0.1:${server.httpServer.address().port}/`, { consumerRoot: workspace });
     } finally {
       await server.close();
     }

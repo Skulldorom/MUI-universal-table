@@ -136,3 +136,55 @@ test("stacked toolbar keeps the legacy async search debounce", () => {
     jest.useRealTimers();
   }
 });
+
+test("legacy search remains expanded while focused after the pointer leaves", async () => {
+  const user = userEvent.setup();
+  render(<UniversalTable {...props} name="Legacy" filterMode="server" searchTerm="" onSearchChange={() => {}} />);
+  const input = screen.getByRole("textbox", { name: "Search" });
+  const paper = input.closest(".MuiPaper-root");
+  const field = input.closest(".MuiInputBase-root");
+  const width = () => parseFloat(window.getComputedStyle(field).width);
+  expect(width()).toBe(0);
+  await user.hover(paper);
+  expect(width()).toBeGreaterThan(0);
+  await user.click(input);
+  await user.unhover(paper);
+  expect(width()).toBeGreaterThan(0);
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Submit search" })).toHaveFocus();
+  expect(width()).toBeGreaterThan(0);
+  await user.tab();
+  expect(width()).toBe(0);
+});
+
+test.each(["legacy", "stacked"])("%s search restores focus after clear and submits once", async (toolbarLayout) => {
+  const user = userEvent.setup();
+  const onSearchChange = jest.fn();
+  render(<UniversalTable {...props} name="Search" toolbarLayout={toolbarLayout} filterMode="server"
+    searchTerm="query" onSearchChange={onSearchChange} />);
+  const input = screen.getByRole("textbox", { name: "Search" });
+  await user.click(screen.getByRole("button", { name: "Submit search" }));
+  expect(onSearchChange).toHaveBeenCalledTimes(1);
+  expect(onSearchChange).toHaveBeenLastCalledWith("query");
+  onSearchChange.mockClear();
+  await user.click(input);
+  await user.keyboard("{Enter}");
+  expect(onSearchChange).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(onSearchChange).toHaveBeenLastCalledWith("");
+  expect(input).toHaveFocus();
+});
+
+test("legacy custom actions keep the original title and control order", () => {
+  render(<UniversalTable {...props} name="Legacy" onReload={() => {}} onSearchChange={() => {}}
+    searchTerm="" toolbarActions={<button>Export</button>} />);
+  const heading = screen.getByRole("heading", { name: "Legacy" });
+  const action = screen.getByRole("button", { name: "Export" });
+  const reload = screen.getByRole("button", { name: "Reload" });
+  const search = screen.getByRole("textbox", { name: "Search" });
+  renderedBefore(action, reload);
+  renderedBefore(reload, search);
+  expect(action.closest(".MuiToolbar-root")).toContainElement(reload);
+  expect(action.closest(".MuiToolbar-root")).toContainElement(search);
+  expect(heading.closest(".MuiToolbar-root")).toBeNull();
+});

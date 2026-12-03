@@ -59,7 +59,7 @@ export async function verifyTests(context, { api, pages }) {
     run.workflow_id === workflow.id && triggered.workflow_id === workflow.id &&
     run.id === triggered.id && run.run_attempt === triggered.run_attempt && run.head_sha === context.sha,
   'Could not verify the exact successful Tests push attempt');
-  for (const name of ['General tests', 'Smoke tests']) {
+  for (const name of ['General tests', 'Smoke tests', 'Compatibility tests']) {
     const matching = jobs.filter(job => job.name === name);
     assert(matching.length === 1 && matching.every(job => job.status === 'completed' && job.conclusion === 'success' &&
       job.run_id === run.id && job.run_attempt === triggered.run_attempt && job.head_sha === context.sha),

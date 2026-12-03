@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
 const near = (actual, expected, message) => assert.ok(
@@ -7,15 +9,21 @@ const near = (actual, expected, message) => assert.ok(
 const right = (rect) => rect.x + rect.width;
 const bottom = (rect) => rect.y + rect.height;
 const centerY = (rect) => rect.y + rect.height / 2;
+const viewportHeight = 900;
 
-export async function runToolbarBrowserTests(url) {
+async function inputWidth(page, input) {
+  return input.evaluate((element) => element.getBoundingClientRect().width);
+}
+
+export async function runToolbarBrowserTests(url, { consumerRoot } = {}) {
+  if (!consumerRoot) throw new Error("consumerRoot is required so SSR resolves the consumer's dependencies");
   const browser = await chromium.launch();
   try {
     for (const { width, compact = false } of [
       { width: 1280 }, { width: 390 }, { width: 320 }, { width: 1280, compact: true },
     ]) {
       const desktop = width === 1280 && !compact;
-      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const page = await browser.newPage({ viewport: { width, height: viewportHeight } });
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error));
@@ -91,17 +99,24 @@ export async function runToolbarBrowserTests(url) {
       await page.close();
     }
 
-    const narrow = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const narrow = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
     try {
       await narrow.goto(`${url}?compact&oversized`);
       const fixture = narrow.locator("#fixture");
       const action = narrow.getByRole("button", { name: "Oversized action" });
       await action.waitFor();
+      await narrow.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")]
+          .find((candidate) => candidate.textContent === "Oversized action");
+        return button?.parentElement?.scrollWidth > button.parentElement.clientWidth;
+      });
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.ok(await action.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
       await narrow.getByRole("button", { name: "Advanced filters" }).click();
       const panel = narrow.getByRole("region", { name: "Advanced filters" });
       await panel.waitFor();
+      await narrow.waitForFunction(() => document.querySelector("#advanced-filters")
+        ?.parentElement?.scrollWidth > document.querySelector("#advanced-filters").parentElement.clientWidth);
       assert.equal(await fixture.evaluate((element) => element.scrollWidth), 340);
       assert.ok(await panel.locator("..").evaluate((element) => element.scrollWidth > element.clientWidth));
       console.log("Oversized consumer controls scroll locally without widening the table.");
@@ -109,34 +124,177 @@ export async function runToolbarBrowserTests(url) {
       await narrow.close();
     }
 
-    const legacy = await browser.newPage({ viewport: { width: 320, height: 900 } });
-    const legacyErrors = [];
-    legacy.on("pageerror", (error) => legacyErrors.push(error));
+    const overlays = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
+    const overlayErrors = [];
+    overlays.on("pageerror", (error) => overlayErrors.push(error));
     try {
-      await legacy.goto(`${url}?legacy`);
-      const title = legacy.getByRole("heading", { name: "Orders" });
-      const toolbar = legacy.locator(".MuiToolbar-root:not(.MuiTablePagination-toolbar)");
-      const search = legacy.getByRole("textbox", { name: "Search" });
-      await search.waitFor();
-      for (const control of [legacy.getByRole("button", { name: "Advanced filters" }),
-        legacy.getByRole("button", { name: "Reload", exact: true }), search]) {
-        assert.equal(await control.count(), 1);
-      }
-      const t = await title.boundingBox();
-      const toolbarBox = await toolbar.boundingBox();
-      const table = await legacy.getByRole("table", { name: "Orders" }).boundingBox();
-      assert.ok(bottom(t) <= toolbarBox.y && bottom(toolbarBox) <= table.y);
-      assert.equal(await legacy.evaluate(() => document.documentElement.scrollWidth), 320);
-      assert.equal(await legacy.locator("#fixture").evaluate((element) => element.scrollWidth), 320);
-      assert.deepEqual(legacyErrors, []);
-      console.log("Packed legacy toolbar preserves its title-above-controls layout without overflow.");
+      await overlays.goto(`${url}?variant=overlay`);
+      await overlays.getByRole("button", { name: "Open menu" }).click();
+      const portalled = overlays.getByRole("menuitem", { name: "Portalled menu item" });
+      await portalled.waitFor();
+      assert.equal(await portalled.isVisible(), true);
+      const portalledBox = await portalled.boundingBox();
+      assert.ok(portalledBox.width > 0 && portalledBox.height > 0);
+      assert.ok(right(portalledBox) <= 1280 && bottom(portalledBox) <= viewportHeight);
+      assert.equal(await portalled.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 4, rect.top + 4);
+        return element === hit || element.contains(hit);
+      }), true, "portalled menu is not clipped by the toolbar");
+
+      // Modal menus mark the rest of the page aria-hidden while open.
+      await overlays.keyboard.press("Escape");
+      await portalled.waitFor({ state: "detached" });
+
+      await overlays.getByRole("button", { name: "Inline menu" }).click();
+      const inline = overlays.getByRole("menu", { name: "Inline overlay" });
+      await inline.waitFor();
+      assert.equal(await inline.isVisible(), true);
+      const inlineBox = await inline.boundingBox();
+      assert.ok(inlineBox.width >= 220 && inlineBox.height > 0);
+      assert.ok(right(inlineBox) <= 1280 && bottom(inlineBox) <= viewportHeight);
+      assert.equal(await inline.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 4, rect.top + 4);
+        return element === hit || element.contains(hit);
+      }), true, "non-portalled overlay is not clipped by a normal toolbar slot");
+      assert.deepEqual(overlayErrors, []);
+      console.log("Portalled and non-portalled toolbar overlays remain visible.");
     } finally {
-      await legacy.close();
+      await overlays.close();
     }
 
-    const { createElement } = await import("react");
-    const { renderToStaticMarkup } = await import("react-dom/server");
-    const { UniversalTable } = await import("mui-universal-table");
+    for (const width of [1280, 320]) {
+      const legacy = await browser.newPage({ viewport: { width, height: viewportHeight } });
+      const legacyErrors = [];
+      legacy.on("pageerror", (error) => legacyErrors.push(error));
+      try {
+        await legacy.goto(`${url}?legacy&variant=plain`);
+        const title = legacy.getByRole("heading", { name: "Orders" });
+        const toolbar = legacy.locator(".MuiToolbar-root:not(.MuiTablePagination-toolbar)");
+        const reload = legacy.getByRole("button", { name: "Reload", exact: true });
+        const search = legacy.getByRole("textbox", { name: "Search" });
+        await search.waitFor();
+        assert.equal(await reload.count(), 1);
+        assert.equal(await legacy.getByRole("button", { name: "Export" }).count(), 0);
+        const [t, toolbarBox, reloadBox, searchBox] = await Promise.all(
+          [title, toolbar, reload, search].map((item) => item.boundingBox()),
+        );
+        const table = await legacy.getByRole("table", { name: "Orders" }).boundingBox();
+        assert.ok(bottom(t) <= toolbarBox.y && bottom(toolbarBox) <= table.y);
+        assert.ok(parseFloat(await toolbar.evaluate((element) => getComputedStyle(element).paddingTop)) > 0);
+        if (width === 1280) {
+          assert.ok(reloadBox.y < bottom(searchBox) && searchBox.y < bottom(reloadBox),
+            "legacy reload and search share a row");
+        } else {
+          assert.ok(bottom(reloadBox) <= searchBox.y, "legacy controls stack on mobile");
+        }
+        assert.equal(await legacy.evaluate(() => document.documentElement.scrollWidth), width);
+        assert.equal(await legacy.locator("#fixture").evaluate((element) => element.scrollWidth), width);
+        assert.deepEqual(legacyErrors, []);
+        console.log(`Packed legacy toolbar preserves the original layout at ${width}px.`);
+      } finally {
+        await legacy.close();
+      }
+    }
+
+    const legacyActions = await browser.newPage({ viewport: { width: 320, height: viewportHeight } });
+    try {
+      await legacyActions.goto(`${url}?legacy&oversized`);
+      const action = legacyActions.getByRole("button", { name: "Oversized action" });
+      await action.waitFor();
+      await legacyActions.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")]
+          .find((candidate) => candidate.textContent === "Oversized action");
+        return button?.parentElement?.scrollWidth > button.parentElement.clientWidth;
+      });
+      assert.equal(await legacyActions.getByRole("button", { name: "Advanced filters" }).count(), 1);
+      assert.equal(await legacyActions.getByRole("button", { name: "Reload", exact: true }).count(), 1);
+      assert.equal(await legacyActions.getByRole("textbox", { name: "Search" }).count(), 1);
+      assert.equal(await legacyActions.evaluate(() => document.documentElement.scrollWidth), 320);
+      assert.equal(await legacyActions.locator("#fixture").evaluate((element) => element.scrollWidth), 320);
+      console.log("Legacy custom actions contain oversized controls without page overflow.");
+    } finally {
+      await legacyActions.close();
+    }
+
+    const expansion = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
+    try {
+      await expansion.goto(`${url}?legacy&variant=plain&emptysearch`);
+      const input = expansion.getByRole("textbox", { name: "Search" });
+      const paper = expansion.locator("form > .MuiPaper-root");
+      await input.waitFor({ state: "attached" });
+      assert.ok(await inputWidth(expansion, input) < 5, "collapsed search starts at zero width");
+      await paper.hover();
+      await expansion.waitForFunction(
+        () => document.querySelector('input[aria-label="Search"]').getBoundingClientRect().width > 40,
+        undefined,
+        { timeout: 3000 },
+      );
+      const hoveredWidth = await inputWidth(expansion, input);
+      assert.ok(hoveredWidth > 20);
+      await input.focus();
+      await expansion.mouse.move(0, 0);
+      await expansion.waitForTimeout(50);
+      assert.ok(await inputWidth(expansion, input) >= hoveredWidth - 2, "focus keeps search expanded after pointer exit");
+      await expansion.keyboard.press("Tab");
+      await expansion.keyboard.press("Tab");
+      await expansion.waitForFunction(
+        () => document.querySelector('input[aria-label="Search"]').getBoundingClientRect().width < 5,
+        undefined,
+        { timeout: 3000 },
+      );
+      console.log("Legacy keyboard focus keeps the collapsed search expanded.");
+    } finally {
+      await expansion.close();
+    }
+
+    for (const [variant, expected] of [
+      ["search-only", { search: 1, reload: 0, export: 0 }],
+      ["reload-only", { search: 0, reload: 1, export: 0 }],
+      ["actions-only", { search: 0, reload: 0, export: 1 }],
+      ["hidden", { search: 0, reload: 0, export: 0 }],
+    ]) {
+      const page = await browser.newPage({ viewport: { width: 320, height: viewportHeight } });
+      try {
+        await page.goto(`${url}?legacy&variant=${variant}`);
+        const title = page.getByRole("heading", { name: "Orders" });
+        await title.waitFor();
+        assert.equal(await page.getByRole("textbox", { name: "Search" }).count(), expected.search);
+        assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), expected.reload);
+        assert.equal(await page.getByRole("button", { name: "Export" }).count(), expected.export);
+        if (variant === "actions-only") {
+          const action = page.getByRole("button", { name: "Export" });
+          const actionBox = await action.boundingBox();
+          assert.ok(bottom(await title.boundingBox()) <= actionBox.y);
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        console.log(`Legacy ${variant} configuration renders without overflow.`);
+      } finally {
+        await page.close();
+      }
+    }
+
+    for (const [variant, nestedVisible] of [["nested", true], ["nested-hidden", false]]) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
+      try {
+        await page.goto(`${url}?legacy&variant=${variant}`);
+        const title = page.getByRole("heading", { name: "Orders", level: 6 });
+        await title.waitFor();
+        assert.equal(await page.getByRole("textbox", { name: "Search" }).count(), nestedVisible ? 1 : 0);
+        assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), nestedVisible ? 1 : 0);
+        assert.equal(await page.getByRole("button", { name: "Export" }).count(), nestedVisible ? 1 : 0);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1280);
+        console.log(`Nested legacy ${variant} ${nestedVisible ? "shows" : "hides"} its toolbar as configured.`);
+      } finally {
+        await page.close();
+      }
+    }
+
+    const requireConsumer = createRequire(join(consumerRoot, "package.json"));
+    const { createElement } = requireConsumer("react");
+    const { renderToStaticMarkup } = requireConsumer("react-dom/server");
+    const { UniversalTable } = requireConsumer("mui-universal-table");
     const NullGate = () => null;
     for (const toolbarLayout of ["legacy", "stacked"]) {
       for (const [label, actions, content] of [
@@ -152,7 +310,7 @@ export async function runToolbarBrowserTests(url) {
           toolbarActions: actions,
           toolbarContent: content,
         }));
-        const server = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        const server = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
         try {
           await server.setContent(`<!doctype html><style>body{margin:0}</style>${markup}`);
           const [paper, tableBox] = await Promise.all([

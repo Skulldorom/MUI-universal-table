@@ -10,7 +10,7 @@
 
 ## Buttons, dropdowns, and an advanced filter panel
 
-`toolbarActions` and `toolbarContent` accept React nodes. Use a fragment to let independent controls wrap, or supply your own grouped component. If a group manages its own layout, make it responsive too. Oversized content can scroll within its slot instead of widening the table; prefer portaled dropdown menus when a popup needs to extend beyond the slot.
+`toolbarActions` and `toolbarContent` accept React nodes. Use a fragment to let independent controls wrap, or supply your own grouped component. If a group manages its own layout, make it responsive too. Slots become locally scrollable only when their content is intrinsically wider than the available space, so ordinary controls are never wrapped in a clipping container. A genuinely oversized slot still clips non-portalled overlays, so use MUI's default portalled `Menu`, `Popover`, or `Tooltip`, or constrain that control's width.
 
 ```jsx
 import { useState } from "react";
@@ -117,8 +117,9 @@ function ServerOrders({ headers, exportOrders }) {
 - `showToolbar={false}` hides search, reload, and both slots, but not the title or selection banner. To use controls outside the table, render them separately.
 - `showToolbar` defaults to `true` for top-level tables and `false` for `subTable`. Overriding it does not change `showPagination`.
 - Search remains available for client filtering and legacy async loading. In server filtering mode it requires `onSearchChange`. Reload requires `onReload` or the legacy `setLoading` callback. Slots work even when neither built-in control is available.
-- In stacked mode, missing titles and controls leave no visible row. No title or controls are duplicated when enabling the layout.
-- The toolbar is tested against MUI 5, 6, 7, and 9 with React 17, 18, and 19. MUI 8 is omitted because npm has no stable 8.x release; the peer range still accepts it if one is published.
+- In stacked mode, missing titles and controls leave no visible row. No title or controls are duplicated when enabling the layout. Legacy slots that render nothing also leave no blank toolbar row.
+- CI tests the packed package and Chromium layout at MUI 5/React 17, MUI 6/React 18, and MUI 7 and 9 with React 19. Material UI intentionally skipped v8 to align its numbering with MUI X v9, so no `8.x` release exists on npm. The peer ranges therefore accept `^5`, `^6`, `^7`, and `^9` only.
+- Consumers that do not use `toolbarLayout`, `toolbarActions`, or `toolbarContent` keep the original toolbar rendering, including its title, reload, search, and spacing. Overflow containment is only added for custom slots.
 
 ```jsx
 // Existing consumers can keep using the table without any new props.

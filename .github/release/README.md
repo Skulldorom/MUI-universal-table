@@ -1,6 +1,6 @@
 # npm releases
 
-`Tests` runs CI. `Release` automatically publishes after a successful `main` push passes **General tests** and **Smoke tests**. `Deploy Docs` is independent. To pause releases, disable **Release** in the GitHub Actions UI. Cancel any in-progress release runs if needed, then check for a draft or partial npm publication before resuming.
+`Tests` runs CI. `Release` automatically publishes after a successful `main` push passes **General tests**, **Smoke tests**, and **Compatibility tests**. `Deploy Docs` is independent. To pause releases, disable **Release** in the GitHub Actions UI. Cancel any in-progress release runs if needed, then check for a draft or partial npm publication before resuming.
 
 ## Required setup
 
@@ -9,7 +9,7 @@
 
 ## How a release is chosen
 
-1. Release verifies the canonical Tests push attempt and both required jobs. The Tests SHA must equal the Release run's native SHA and its checkout, because npm signs the native SHA. If `main` advanced before GitHub started Release, the run explains the mismatch and waits for the newer commit's own successful Tests run. No upstream artifacts or caches are used.
+1. Release verifies the canonical Tests push attempt and all three required jobs, including the compatibility aggregate that fails if any browser matrix entry fails, is cancelled, or is skipped. The Tests SHA must equal the Release run's native SHA and its checkout, because npm signs the native SHA. If `main` advanced before GitHub started Release, the run explains the mismatch and waits for the newer commit's own successful Tests run. No upstream artifacts or caches are used.
 2. The highest stable published GitHub release and its verified tag and npm artifact establish the baseline. The next release takes the highest bump across all unreleased first-parent commits: `version:major`, then `version:minor`, then `version:patch` (also the default for unlabeled commits). Set the appropriate PR label before merge. The v2.1.29 legacy baseline is pinned because its provenance was signed before the version commit.
 3. A GitHub draft reserves the version and exact SHA before the package is built. The pack job changes both manifests only in CI and validates the actual versioned tarball in a consumer. The protected publisher verifies the same-run artifact's digest, creates or reuses the exact tag, publishes via npm trusted publishing with provenance, then verifies registry bytes, provenance and `latest` before finalizing the draft. The workflow never writes a version commit to `main` or moves a tag.
 

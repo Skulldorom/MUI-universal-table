@@ -38,6 +38,8 @@ Make sure you have these peer dependencies installed:
 npm install react react-dom @mui/material @emotion/react @emotion/styled @mui/icons-material prop-types
 ```
 
+Supported: MUI 5, 6, 7, and 9 with React 17-19. CI verifies the packed package with MUI 5/React 17, MUI 6/React 18, and MUI 7 and 9 with React 19. Material UI skipped version 8 to align its numbering with MUI X v9, so no `8.x` release exists on npm; the peer ranges intentionally exclude it.
+
 ## Basic Usage
 
 ```jsx

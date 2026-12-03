@@ -1,3 +1,4 @@
+import React from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Toolbar } from "@mui/material";
 import ReloadBtn from "./ReloadBtn";
@@ -11,9 +12,56 @@ const actionStyles = {
   maxWidth: "100%",
   minWidth: 0,
   overflowWrap: "anywhere",
-  // Oversized consumer components can scroll locally without widening the table.
-  overflowX: "auto",
-  p: "2px", // Leave room for focus outlines inside the scroll area.
+  p: "2px", // Leave room for focus outlines inside the slot.
+};
+
+/**
+ * Contain genuinely oversized consumer content without turning every slot into
+ * a clipping container. Overflow is enabled only after layout proves the slot
+ * is wider than its available space, so ordinary dropdowns, popovers, and
+ * tooltips that render inside the slot stay visible.
+ */
+function OverflowSlot({ children, sx, ...rest }) {
+  const [scrollable, setScrollable] = React.useState(false);
+  const slotRef = React.useRef(null);
+
+  React.useEffect(() => {
+    const element = slotRef.current;
+    if (!element) {
+      return undefined;
+    }
+    const measure = () => {
+      setScrollable(element.scrollWidth > element.clientWidth + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  return (
+    <Box
+      ref={slotRef}
+      sx={{
+        minWidth: 0,
+        maxWidth: "100%",
+        overflowX: scrollable ? "auto" : "visible",
+        ...sx,
+      }}
+      {...rest}
+    >
+      {children}
+    </Box>
+  );
+}
+
+OverflowSlot.propTypes = {
+  children: PropTypes.node,
+  sx: PropTypes.object,
 };
 
 function TableToolbarContent({
@@ -50,17 +98,31 @@ function TableToolbarContent({
     pb: 2,
   };
   const actionGroup = (hasActions || reload) && (
-    <Box sx={{ ...actionStyles, flex: "0 0 auto", boxSizing: "border-box", ...slotSpacing }}>
+    <OverflowSlot
+      sx={{
+        ...actionStyles,
+        flex: "0 1 auto",
+        boxSizing: "border-box",
+        ...slotSpacing,
+      }}
+    >
       {actions}
       {reload}
-    </Box>
+    </OverflowSlot>
   );
   const legacyActionGroup = (hasActions || reload) && (
-    <Box sx={{ ...actionStyles, flex: "0 0 auto", boxSizing: "border-box" }}>
+    <OverflowSlot
+      sx={{
+        ...actionStyles,
+        flex: "0 1 auto",
+        boxSizing: "border-box",
+      }}
+    >
       {actions}
       {reload}
-    </Box>
+    </OverflowSlot>
   );
+  const legacyOriginal = !stacked && actions === undefined && content === undefined;
   const controls = stacked ? (
     (hasActions || reload || search) && (
       <Box
@@ -81,7 +143,8 @@ function TableToolbarContent({
         )}
       </Box>
     )
-  ) : (search || reload) ? (
+  ) : legacyOriginal ? (
+    // Keep the original rendering path for consumers that do not use the new props.
     <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
       <Stack
         spacing={2}
@@ -89,13 +152,26 @@ function TableToolbarContent({
         sx={{ width: "100%", alignItems: { xs: "flex-start", md: "center" } }}
       >
         <Box sx={{ flex: "1 1 100%" }} id="tableTitle">
-          {legacyActionGroup}
+          <ReloadBtn onReload={onReload} loading={reloadBtnLoading} />
+        </Box>
+        {search}
+      </Stack>
+    </Toolbar>
+  ) : (search || reload) ? (
+    <Toolbar sx={{ pl: { sm: 2 }, pr: { xs: 1, sm: 1 }, pt: 2 }}>
+      <Stack
+        spacing={2}
+        direction={{ xs: "column", md: "row" }}
+        sx={{ width: "100%", alignItems: { xs: "flex-start", md: "center" } }}
+      >
+        <Box sx={{ flex: "1 1 100%", minWidth: 0, ...(hasActions && { width: "100%", maxWidth: "100%" }) }} id="tableTitle">
+          {hasActions ? legacyActionGroup : reload}
         </Box>
         {search}
       </Stack>
     </Toolbar>
   ) : hasActions ? (
-    <Box
+    <OverflowSlot
       id="tableTitle"
       sx={{
         ...actionStyles,
@@ -106,26 +182,24 @@ function TableToolbarContent({
       }}
     >
       {actions}
-    </Box>
+    </OverflowSlot>
   ) : null;
 
   return (
     <>
       {controls}
       {hasContent && (
-        <Box
+        <OverflowSlot
           sx={{
             mx: 2,
-            minWidth: 0,
             overflowWrap: "anywhere",
-            overflowX: "auto",
             "&:empty": { display: "none" },
             pt: name || hasActions || reload || search ? 0 : 2,
             pb: 2,
           }}
         >
           {content}
-        </Box>
+        </OverflowSlot>
       )}
     </>
   );
