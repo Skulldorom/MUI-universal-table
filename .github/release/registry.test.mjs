@@ -58,7 +58,7 @@ globalThis.fetch = async url => {
     if (pathname === path + 'actions/workflows/tests.yml') return Response.json({ id: 34, path: run.path });
     if (pathname === path + 'actions/runs/12/attempts/2') return Response.json({ ...run, head_sha: data.testedSha ?? run.head_sha });
     if (pathname === path + 'actions/runs/12/attempts/2/jobs') return Response.json({ jobs:
-      ['General tests', 'Smoke tests'].map(name => ({ name, run_id: run.id, run_attempt: 2,
+      ['General tests', 'Smoke tests', 'Compatibility tests'].map(name => ({ name, run_id: run.id, run_attempt: 2,
         head_sha: data.testedSha ?? run.head_sha, status: 'completed', conclusion: data.failedJob === name ? 'failure' : 'success' })) });
     if (pathname === path + 'releases') return Response.json(data.releases);
     if (pathname === path + 'releases/42') return Response.json(release);
@@ -196,6 +196,8 @@ test('reserves the pending pagination minor and publishes only once across retri
   update({ ...state(), testedSha: sha });
   assert.throws(() => run('prepare', { GITHUB_SHA: newer }), /does not match the tested SHA/);
   assert.throws(() => run('publish', { GITHUB_SHA: newer }), /does not match the tested SHA/);
+  update({ ...state(), failedJob: 'Compatibility tests' });
+  assert.throws(() => run('publish'), /Missing successful Compatibility tests/);
   update({ ...state(), failedJob: 'Smoke tests' });
   assert.throws(() => run('publish'), /Missing successful Smoke tests/);
   assert.deepEqual(state().writes, ['draft']);

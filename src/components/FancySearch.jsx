@@ -10,23 +10,22 @@ import {
 import { Clear, Search } from "@mui/icons-material";
 import PropTypes from "prop-types";
 
-export default function FancySearch({ value, onSubmit }) {
-  const [hover, setHover] = React.useState(Boolean(value));
-  const expanded = hover || Boolean(value);
+export default function FancySearch({ value, onSubmit, fullWidth }) {
+  const [hovered, setHovered] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
+  const expanded = fullWidth || hovered || focused || Boolean(value);
+  const inputRef = React.useRef(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     onSubmit(value);
   };
 
-  const handleEndHover = () => {
-    setHover(false);
+  const handleBlur = (event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setFocused(false);
+    }
   };
-
-  // Sync internal state when the parent clears/changes the search term.
-  // A ref tracks whether this sync came from the user typing or from a parent
-  // update, so the debounce only fires for genuine user input.
-  const isUserTypingRef = React.useRef(false);
 
   return (
     <form onSubmit={handleSubmit}>
@@ -38,36 +37,42 @@ export default function FancySearch({ value, onSubmit }) {
           alignItems: "center",
           transition: "all 0.5s ease-in-out",
           p: expanded ? 1 : 0.5,
-          width: "fit-content",
+          width: fullWidth ? "100%" : "fit-content",
+          ...(fullWidth && {
+            boxSizing: "border-box",
+            minWidth: 0,
+            "&:focus-within": { outline: "2px solid currentColor", outlineOffset: "2px" },
+          }),
           border: (theme) => `1px solid ${theme.palette.divider}`,
-          mb: 1,
+          mb: fullWidth ? 0 : 1,
         }}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={handleEndHover}
-        onKeyDown={(e) => e.key === "Enter" && handleSubmit(e)}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={handleBlur}
       >
         <InputBase
           placeholder="Search"
+          inputProps={{ "aria-label": "Search" }}
+          inputRef={inputRef}
           value={value}
-          onChange={(e) => {
-            isUserTypingRef.current = true;
-            onSubmit(e.target.value);
-          }}
+          onChange={(e) => onSubmit(e.target.value)}
           sx={{
             ml: 1,
             width: expanded ? "100%" : 0,
+            ...(fullWidth && { flex: "1 1 0", minWidth: 0 }),
             transition: "width 0.5s ease-in-out",
             ...(expanded ? {} : { margin: 0 }),
           }}
-          onBlur={handleEndHover}
         />
 
         <Collapse in={Boolean(value)} orientation="horizontal" unmountOnExit>
           <Stack direction="row" spacing={0} sx={{ mr: 3, alignItems: "center" }}>
             <IconButton
+              aria-label="Clear search"
               onClick={() => {
-                isUserTypingRef.current = false;
-                // Immediately clear instead of waiting for the debounce
+                // The clear control unmounts once the search is empty.
+                inputRef.current?.focus();
                 onSubmit("");
               }}
             >
@@ -77,7 +82,7 @@ export default function FancySearch({ value, onSubmit }) {
           </Stack>
         </Collapse>
 
-        <IconButton onClick={handleSubmit} type="submit">
+        <IconButton aria-label="Submit search" type="submit">
           <Search />
         </IconButton>
       </Paper>
@@ -88,4 +93,5 @@ export default function FancySearch({ value, onSubmit }) {
 FancySearch.propTypes = {
   value: PropTypes.string,
   onSubmit: PropTypes.func.isRequired,
+  fullWidth: PropTypes.bool,
 };

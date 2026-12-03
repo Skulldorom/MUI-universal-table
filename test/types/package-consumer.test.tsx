@@ -84,8 +84,13 @@ const serverProps = {
   headers,
   pageSizeOptions: [5, 10, 25, 50],
   showPagination: true,
-  showToolbar: false,
+  toolbarLayout: "stacked",
+  toolbarActions: <button type="button">Export</button>,
+  toolbarContent: <label>Reference <input /></label>,
 } satisfies UniversalTableProps;
+
+// @ts-expect-error Toolbar layouts are limited to legacy and stacked.
+const invalidToolbarLayout: UniversalTableProps = { ...serverProps, toolbarLayout: "grid" };
 
 // @ts-expect-error Controlled server pagination requires a total and a callback.
 const incompleteServerProps: UniversalTableProps = { data: rows, headers, paginationMode: "server", page: 0, pageSize: 5 };

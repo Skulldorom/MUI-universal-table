@@ -13,7 +13,7 @@ const triggered = { ...run };
 const context = { repository, ref: 'refs/heads/main', event: 'workflow_run', sha, checkout: sha,
   workflowRef: `${repository}/.github/workflows/release.yml@refs/heads/main`,
   payload: { action: 'completed', repository: sameRepo, workflow_run: triggered } };
-const required = ['General tests', 'Smoke tests'].map(name => ({ name, run_id: 42, run_attempt: 3, head_sha: sha,
+const required = ['General tests', 'Smoke tests', 'Compatibility tests'].map(name => ({ name, run_id: 42, run_attempt: 3, head_sha: sha,
   status: 'completed', conclusion: 'success' }));
 
 function service({ attempt = run, jobs = required, protectedBranch = true, workflow = { id: 7, path } } = {}) {
@@ -93,9 +93,17 @@ test('requires protected main and the canonical Tests workflow and API attempt',
 });
 
 test('rejects missing, duplicate, skipped, or differently scoped required jobs', async () => {
-  const [general, smoke] = required;
-  for (const jobs of [[general], [general, smoke, smoke], [general, { ...smoke, conclusion: 'skipped' }],
-    [general, { ...smoke, head_sha: newer }], [general, { ...smoke, run_attempt: 2 }], [general, { ...smoke, run_id: 43 }]]) {
-    await assert.rejects(verifyTests(context, service({ jobs })), /Missing successful Smoke tests/);
+  const [general, smoke, compatibility] = required;
+  for (const jobs of [[general], [general, smoke], [general, smoke, compatibility, compatibility],
+    [general, { ...smoke, conclusion: 'skipped' }, compatibility],
+    [general, { ...smoke, head_sha: newer }, compatibility],
+    [general, { ...smoke, run_attempt: 2 }, compatibility],
+    [general, { ...smoke, run_id: 43 }, compatibility]]) {
+    await assert.rejects(verifyTests(context, service({ jobs })), /Missing successful (Smoke|Compatibility) tests/);
+  }
+  for (const jobs of [[general, smoke, { ...compatibility, conclusion: 'skipped' }],
+    [general, smoke, { ...compatibility, conclusion: 'cancelled' }],
+    [general, smoke, { ...compatibility, head_sha: newer }]]) {
+    await assert.rejects(verifyTests(context, service({ jobs })), /Missing successful Compatibility tests/);
   }
 });

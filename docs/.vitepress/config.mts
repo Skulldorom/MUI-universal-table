@@ -21,6 +21,7 @@ export default defineConfig({
           { text: 'Introduction', link: '/docs/intro' },
           { text: 'Getting Started', link: '/docs/getting-started' },
           { text: 'Advanced Usage', link: '/docs/advanced-usage' },
+          { text: 'Table Toolbar', link: '/docs/toolbar' },
           { text: 'Controlled Server-side Tables', link: '/docs/controlled-server' },
           { text: 'Legacy Async Usage', link: '/docs/async-usage' },
           { text: 'Props Reference', link: '/docs/props' },

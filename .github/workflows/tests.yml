@@ -18,6 +18,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  compatibility-matrix:
+    name: Compatibility (MUI ${{ matrix.mui }}, React ${{ matrix.react }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mui: "^5.0.0"
+            react: "^17.0.0"
+          - mui: "^6.0.0"
+            react: "^18.0.0"
+          - mui: "^7.0.0"
+            react: "^19.0.0"
+          - mui: "^9.0.0"
+            react: "^19.0.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium for toolbar layout tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Build and test packed package in consumer
+        run: TOOLBAR_BROWSER=1 npm run test:consumer
+        env:
+          MUI_CONSUMER_VERSION: ${{ matrix.mui }}
+          REACT_CONSUMER_VERSION: ${{ matrix.react }}
+
+  compatibility-tests:
+    name: Compatibility tests
+    needs: compatibility-matrix
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate the complete compatibility matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: node .github/release/compatibility.mjs
+
   general-tests:
     name: General tests
     runs-on: ubuntu-latest
@@ -60,6 +116,3 @@ jobs:
 
       - name: Build and smoke-test package
         run: npm run test:smoke
-
-      - name: Build packed package in React/Vite consumer
-        run: npm run test:consumer

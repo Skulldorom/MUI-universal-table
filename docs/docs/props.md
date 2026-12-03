@@ -37,7 +37,10 @@
 | `searchTerm` | `string` | Optional controlled search text in server mode. |
 | `onSearchChange` | `(searchTerm: string) => void` | Immediate server-mode search request, including `""` to clear. Required to show built-in search. |
 | `showPagination` | `boolean` | Defaults to `!subTable`. Hiding client pagination renders all matching rows. |
-| `showToolbar` | `boolean` | Defaults to `!subTable`. Set to `false` with application-owned search/reload controls. |
+| `showToolbar` | `boolean` | Defaults to `!subTable`. `false` hides built-in controls and both slots, but keeps the title. |
+| `toolbarLayout` | `"legacy" \| "stacked"` | Defaults to `"legacy"`. See the [toolbar guide](./toolbar) for the responsive layout. |
+| `toolbarActions` | `React.ReactNode` | Consumer-owned controls before reload. Works without search or reload. |
+| `toolbarContent` | `React.ReactNode` | Optional full-width content below the controls. |
 
 Server query changes reset the page in the parent, not in the table. See [Controlled server-side tables](./controlled-server) for selection, nested rows, and an abortable request example.
 

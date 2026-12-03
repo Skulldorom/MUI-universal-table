@@ -36,6 +36,9 @@ export default function UniversalTable({
   onPaginationChange,
   showPagination = !subTable,
   showToolbar = !subTable,
+  toolbarLayout = "legacy",
+  toolbarActions,
+  toolbarContent,
   sortingMode = paginationMode,
   sortModel,
   onSortChange,
@@ -49,6 +52,7 @@ export default function UniversalTable({
   const canSearch = !serverFiltering || typeof onSearchChange === "function";
   const canSortOnServer = serverSorting && typeof onSortChange === "function";
   const canReload = typeof onReload === "function" || typeof setLoading === "function";
+  const hasToolbarSlots = toolbarActions !== undefined || toolbarContent !== undefined;
   const async = typeof asyncPages === "number" && asyncPages > 0;
 
   if (async && (serverPagination || serverSorting || serverFiltering)) {
@@ -185,6 +189,7 @@ export default function UniversalTable({
       />
       <Paper
         sx={{
+          minWidth: 0,
           ...(subTable && { boxShadow: "none" }),
         }}
       >
@@ -193,9 +198,14 @@ export default function UniversalTable({
           onSelection={handleSelection}
           selectIcon={selectIcon}
         />
-        <TableTitle name={name} subTable={subTable} />
-        {showToolbar && (canSearch || canReload) && (
+        {name && (
+          <TableTitle name={name} subTable={subTable} stacked={toolbarLayout === "stacked"} />
+        )}
+        {showToolbar && (hasToolbarSlots || canSearch || canReload) && (
           <TableToolbarContent
+            layout={toolbarLayout}
+            actions={toolbarActions}
+            content={toolbarContent}
             onReload={canReload ? handleReload : undefined}
             reloadBtnLoading={reloadBtnLoading}
             searchTerm={searchTerm}
@@ -267,6 +277,9 @@ UniversalTable.propTypes = {
   onPaginationChange: PropTypes.func,
   showPagination: PropTypes.bool,
   showToolbar: PropTypes.bool,
+  toolbarLayout: PropTypes.oneOf(["legacy", "stacked"]),
+  toolbarActions: PropTypes.node,
+  toolbarContent: PropTypes.node,
   sortingMode: PropTypes.oneOf(["client", "server"]),
   sortModel: PropTypes.shape({
     column: PropTypes.string.isRequired,

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 const root = process.cwd();
@@ -9,6 +10,7 @@ const sourceDirectory = join(workspace, "src");
 const muiVersion = process.env.MUI_CONSUMER_VERSION ?? "^9.2.0";
 const reactVersion = process.env.REACT_CONSUMER_VERSION ?? "^19.2.8";
 const reactMajor = reactVersion.match(/\d+/)[0];
+const browserTest = process.env.TOOLBAR_BROWSER === "1";
 
 try {
   await writeFile(
@@ -39,29 +41,24 @@ try {
   );
   await writeFile(
     join(workspace, "index.html"),
-    '<div id="root"></div><script type="module" src="/src/main.jsx"></script>\n',
+    '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/src/main.jsx"></script>\n',
   );
   await writeFile(
     join(workspace, "vite.config.js"),
     'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\nexport default defineConfig({ plugins: [react()] });\n',
   );
   await mkdir(sourceDirectory);
-  await writeFile(
-    join(sourceDirectory, "main.jsx"),
-    `import React from "react";
-import { UniversalTable } from "mui-universal-table";
+  await copyFile(join(root, "test/fixtures/toolbar.jsx"), join(sourceDirectory, "Toolbar.jsx"));
+  await writeFile(join(sourceDirectory, "main.jsx"), `import React from "react";
+import Orders from "./Toolbar.jsx";
 ${reactMajor === "17" ? 'import { render } from "react-dom";' : 'import { createRoot } from "react-dom/client";'}
 const root = document.getElementById("root");
-function Orders() {
-  const [pagination, setPagination] = React.useState({ page: 1, pageSize: 5 });
-  return <UniversalTable
-    paginationMode="server" {...pagination} rowCount={7} onPaginationChange={setPagination}
-    data={[{ name: "Later order" }]} headers={[{ id: "name", label: "Name" }]}
-  />;
+document.body.style.margin = "0";
+if (location.search.includes("noresize")) {
+  delete window.ResizeObserver;
 }
 ${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<Orders />);'}
-`,
-  );
+`);
 
   const tarball = join(workspace, "mui-universal-table.tgz");
   if (process.argv[2]) {
@@ -80,6 +77,18 @@ ${reactMajor === "17" ? 'render(<Orders />, root);' : 'createRoot(root).render(<
     cwd: workspace,
     stdio: "inherit",
   });
+
+  const expectedMajor = { react: reactMajor, "react-dom": reactMajor,
+    "@mui/material": muiVersion.match(/\d+/)[0], "@mui/icons-material": muiVersion.match(/\d+/)[0] };
+  const installed = {};
+  for (const [name, major] of Object.entries(expectedMajor)) {
+    const { version } = JSON.parse(await readFile(join(workspace, "node_modules", name, "package.json"), "utf8"));
+    if (version.split(".")[0] !== major) {
+      throw new Error(`Consumer installed ${name}@${version}, expected major ${major}`);
+    }
+    installed[name] = version;
+  }
+  console.log(`Verified consumer versions: ${Object.entries(installed).map(([name, version]) => `${name}@${version}`).join(", ")}`);
   const typeFixture = await readFile(join(root, "test/types/package-consumer.test.tsx"), "utf8");
   await writeFile(join(sourceDirectory, "typecheck.tsx"), typeFixture.replace(/\.\.\/\.\.\/src\/index\.(?:js|d\.ts)/g, "mui-universal-table"));
   execFileSync(join(root, "node_modules", ".bin", "tsc"), [
@@ -129,6 +138,16 @@ console.log("Packed package production runtime execution passed.");
     const output = await readFile(join(assetsDirectory, asset), "utf8");
     if (output.includes("jsxDEV") || output.includes("react/jsx-dev-runtime")) {
       throw new Error(`Consumer production bundle contains the development JSX runtime: ${asset}`);
+    }
+  }
+  if (browserTest) {
+    const { preview } = await import(pathToFileURL(join(workspace, "node_modules/vite/dist/node/index.js")));
+    const server = await preview({ root: workspace, preview: { host: "127.0.0.1", port: 0 } });
+    try {
+      const { runToolbarBrowserTests } = await import("./toolbar-browser.mjs");
+      await runToolbarBrowserTests(`http://127.0.0.1:${server.httpServer.address().port}/`, { consumerRoot: workspace });
+    } finally {
+      await server.close();
     }
   }
 } finally {

@@ -9,6 +9,7 @@ module.exports = {
     "^.+\\.(js|jsx)$": ["babel-jest", { configFile: "./babel.config.cjs" }],
   },
   moduleFileExtensions: ["js", "jsx", "json"],
+  testPathIgnorePatterns: ["/node_modules/", "<rootDir>/test/fixtures/"],
   collectCoverageFrom: [
     "src/**/*.{js,jsx}",
     "!src/index.js",
