@@ -44,7 +44,8 @@
     "test:unit": "npm test -- --runInBand",
     "test:smoke": "npm run build && node test/smoke-test.mjs",
     "test:consumer": "npm run build && node test/consumer-build-test.mjs",
-    "test:types": "tsc --noEmit --project tsconfig.test.json"
+    "test:types": "tsc --noEmit --project tsconfig.test.json",
+    "test:docs": "node test/docs-check.mjs"
   },
   "peerDependencies": {
     "@emotion/react": "^11.5.0",

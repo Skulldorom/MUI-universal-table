@@ -1,66 +1,17 @@
-import React, { useState } from "react";
+import React from "react";
 import { UniversalTable } from "mui-universal-table";
 
-// Simple data structure
-const users = [
-  {
-    id: 1,
-    name: "Alice Johnson",
-    email: "alice@example.com",
-    age: 28,
-    city: "New York",
-  },
-  {
-    id: 2,
-    name: "Bob Smith",
-    email: "bob@example.com",
-    age: 34,
-    city: "San Francisco",
-  },
-  {
-    id: 3,
-    name: "Carol White",
-    email: "carol@example.com",
-    age: 29,
-    city: "Chicago",
-  },
-  {
-    id: 4,
-    name: "David Brown",
-    email: "david@example.com",
-    age: 42,
-    city: "Austin",
-  },
-  {
-    id: 5,
-    name: "Eva Davis",
-    email: "eva@example.com",
-    age: 31,
-    city: "Seattle",
-  },
+const headers = [
+  { id: "name", label: "Name", searchable: true },
+  { id: "email", label: "Email", searchable: true },
+  { id: "tickets", label: "Open tickets", numeric: true },
 ];
 
-// Simple header configuration
-const headers = [
-  { id: "name", label: "Full Name", searchable: true },
-  { id: "email", label: "Email Address", searchable: true },
-  { id: "age", label: "Age", numeric: true },
-  { id: "city", label: "City", searchable: true },
+const data = [
+  { name: "Ari Chen", email: "ari@example.com", tickets: 3 },
+  { name: "Sam Rivera", email: "sam@example.com", tickets: 1 },
 ];
 
 export default function SimpleExample() {
-  const [loading, setLoading] = useState(false);
-
-  return (
-    <div style={{ padding: 20 }}>
-      <h1>Simple Table Example</h1>
-      <UniversalTable
-        data={users}
-        headers={headers}
-        name="User Directory"
-        loading={loading}
-        setLoading={setLoading}
-      />
-    </div>
-  );
+  return <UniversalTable name="Support team" headers={headers} data={data} />;
 }
