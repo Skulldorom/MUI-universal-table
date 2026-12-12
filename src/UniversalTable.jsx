@@ -185,11 +185,13 @@ export default function UniversalTable({
           ...(subTable && { boxShadow: "none" }),
         }}
       >
-        <TableSelectionBanner
-          selected={serverPagination && !selectRows ? [] : selected}
-          onSelection={handleSelection}
-          selectIcon={selectIcon}
-        />
+        {(!serverPagination || selectRows) && (
+          <TableSelectionBanner
+            selected={selected}
+            onSelection={handleSelection}
+            selectIcon={selectIcon}
+          />
+        )}
         {name && (
           <TableTitle name={name} subTable={subTable} stacked={toolbarLayout === "stacked"} />
         )}
