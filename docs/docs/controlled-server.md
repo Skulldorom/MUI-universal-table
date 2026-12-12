@@ -22,7 +22,11 @@ Supply a nonnegative, zero-based `page`, a positive `pageSize`, a nonnegative `r
 
 ## Selection and expandable rows
 
-For selectable server pages, `selectID` must name a stable, unique string or numeric ID across pages. The header checkbox affects only the loaded page. The bulk callback receives selected IDs across pages, including IDs no longer visible. Built-in search clears selection; externally changing `searchTerm`, sort, filters, or the dataset does not. If selections must not survive a dataset change, remount with a dataset/session key, not a page key. Omit `selectRows` for read-only views.
+For selectable server pages, `selectID` must name a stable, unique string or numeric ID across the dataset. The header checkbox selects or deselects only the rows shown on the current page. The selection count and `onSelection` payload include all selected IDs, even those on other pages.
+
+Set `selectRows={false}` to hide the checkboxes and bulk action during a request without clearing server selections. Re-enabling selection restores the count and the checkmarks for any selected rows on the current page. Omit `selectRows` for read-only tables.
+
+Built-in search and changing `selectID` clear selection. External changes to `searchTerm`, sort, filters, or `data` do not clear it. When switching datasets, change the table's React key (for example, `key={datasetId}`) to remount it and discard old IDs. Keep that key stable across page changes.
 
 Expandable `subRow` columns use an array property in every row. Expandable and regular cells follow the heading order. Built-in child tables use nested styling and hide their own toolbar and pagination. They do not alter the parent footer. For a separately rendered `subTable`, override `showPagination` and `showToolbar` independently. See [`TableHeader`](./props#tableheader) and the [toolbar guide](./toolbar).
 

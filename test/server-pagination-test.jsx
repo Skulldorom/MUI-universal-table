@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import UniversalTable from "../src/index.js";
 
@@ -333,6 +333,152 @@ test("server bulk toggles affect only the loaded page and bulk actions get stabl
   expect(selectAll()).toBeChecked();
   await user.click(screen.getByTestId("TaskIcon").closest("button"));
   expect(onSelection).toHaveBeenCalledWith([0, 1, 2, 3, 4, 5]);
+});
+
+test("temporarily hiding server selection during a page request retains cross-page IDs", async () => {
+  const user = userEvent.setup();
+  const onSelection = jest.fn();
+  const onPaginationChange = jest.fn();
+  const view = (page, data, selectRows) => (
+    <UniversalTable {...server} page={page} data={data} loading={!selectRows}
+      selectRows={selectRows} selectID="id" onPaginationChange={onPaginationChange}
+      onSelection={onSelection} />
+  );
+  const selectPage = () => screen.getByRole("checkbox", { name: "Select all rows on this page" });
+  const action = { name: /apply action to selected rows/i };
+  const { rerender } = render(view(0, makeRows(5), true));
+  await user.click(selectPage());
+  expect(screen.getByText("5 selected")).toBeVisible();
+  await user.click(navigation("next"));
+  expect(onPaginationChange).toHaveBeenLastCalledWith({ page: 1, pageSize: 5 });
+
+  rerender(view(1, [], false));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(onSelection).not.toHaveBeenCalled();
+
+  rerender(view(1, makeRows(5, 5), true));
+  expect(screen.getByText("5 selected")).toBeVisible();
+  expect(selectPage()).not.toBeChecked();
+  await user.click(selectPage());
+  expect(screen.getByText("10 selected")).toBeVisible();
+  await user.click(selectPage());
+  expect(screen.getByText("5 selected")).toBeVisible();
+  expect(selectPage()).not.toBeChecked();
+  await user.click(selectPage());
+  await user.click(navigation("previous"));
+  expect(onPaginationChange).toHaveBeenLastCalledWith({ page: 0, pageSize: 5 });
+  rerender(view(0, makeRows(5), true));
+  expect(selectPage()).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select row 1" })).toBeChecked();
+  expect(screen.getByText("10 selected")).toBeVisible();
+  await user.click(screen.getByRole("button", action));
+  expect(onSelection).toHaveBeenCalledTimes(1);
+  expect(onSelection).toHaveBeenCalledWith([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test("hiding server selection immediately removes the focused bulk action", async () => {
+  const user = userEvent.setup();
+  const onSelection = jest.fn();
+  const data = makeRows(5);
+  const view = (selectRows) => (
+    <UniversalTable {...server} data={data} selectRows={selectRows} selectID="id"
+      onPaginationChange={() => {}} onSelection={onSelection} />
+  );
+  const { rerender } = render(view(true));
+  await user.click(screen.getByRole("checkbox", { name: "Select row 1" }));
+  const action = { name: /apply action to selected rows/i };
+  const button = screen.getByRole("button", action);
+  act(() => button.focus());
+  expect(button).toHaveFocus();
+  rerender(view(false));
+  expect(screen.queryByRole("button", action)).not.toBeInTheDocument();
+  expect(button).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(onSelection).not.toHaveBeenCalled();
+});
+
+test("server selections survive failed requests and empty pages with repeated visibility changes", async () => {
+  const user = userEvent.setup();
+  const onPaginationChange = jest.fn();
+  const onSelection = jest.fn();
+  const pageOne = makeRows(5);
+  const view = (page, data, loading, selectRows) => (
+    <UniversalTable {...server} page={page} data={data} loading={loading}
+      selectRows={selectRows} selectID="id" onPaginationChange={onPaginationChange}
+      onSelection={onSelection} />
+  );
+  const { rerender } = render(view(0, pageOne, false, true));
+  await user.click(screen.getByRole("checkbox", { name: "Select row 2" }));
+  for (let request = 0; request < 2; request += 1) {
+    await user.click(navigation("next"));
+    expect(onPaginationChange).toHaveBeenLastCalledWith({ page: 1, pageSize: 5 });
+    rerender(view(0, pageOne, true, false));
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    // The parent retains the previous page on failure, then accepts an empty page on retry.
+    if (request === 0) {
+      rerender(view(0, pageOne, false, true));
+      expect(screen.getByRole("checkbox", { name: "Select row 2" })).toBeChecked();
+    } else {
+      rerender(view(1, [], false, true));
+      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+      expect(screen.getByRole("checkbox", { name: "Select all rows on this page" })).not.toBeChecked();
+    }
+    expect(screen.getByText("1 selected")).toBeVisible();
+    expect(onSelection).not.toHaveBeenCalled();
+  }
+  expect(onPaginationChange).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: /apply action to selected rows/i }));
+  expect(onSelection).toHaveBeenCalledTimes(1);
+  expect(onSelection).toHaveBeenCalledWith([1]);
+});
+
+test.each(["dataset key", "ID field", "pagination mode"])("changing the %s clears retained server IDs", async (reset) => {
+  const user = userEvent.setup();
+  const onSelection = jest.fn();
+  const data = [{ id: 1, alternateId: 1, name: "Order 1" }];
+  const view = (selectRows, { datasetKey, ...overrides } = {}) => (
+    <UniversalTable key={datasetKey} {...server} data={data} selectRows={selectRows} selectID="id"
+      onSelection={onSelection} onPaginationChange={() => {}} {...overrides} />
+  );
+  const { rerender } = render(view(true));
+  const checkbox = () => screen.getByRole("checkbox", { name: "Select row 1" });
+  await user.click(checkbox());
+  expect(checkbox()).toBeChecked();
+  rerender(view(false));
+  rerender(view(true));
+  expect(checkbox()).toBeChecked();
+  const overrides = {
+    "dataset key": { datasetKey: "new-dataset" },
+    "ID field": { selectID: "alternateId" },
+    "pagination mode": { paginationMode: "client" },
+  }[reset];
+  rerender(view(true, overrides));
+  expect(checkbox()).not.toBeChecked();
+  rerender(view(true));
+  expect(checkbox()).not.toBeChecked();
+  expect(onSelection).not.toHaveBeenCalled();
+});
+
+test("client pagination retains selections across pages but hiding selection clears them", async () => {
+  const user = userEvent.setup();
+  const data = makeRows(7);
+  const onSelection = jest.fn();
+  const view = (selectRows) => (
+    <UniversalTable headers={headers} data={data} selectRows={selectRows} selectID="id"
+      onSelection={onSelection} />
+  );
+  const { rerender } = render(view(true));
+  const checkbox = () => screen.getByRole("checkbox", { name: "Select row 1" });
+  await user.click(checkbox());
+  await user.click(navigation("next"));
+  expect(screen.getByText("1 selected")).toBeVisible();
+  await user.click(navigation("previous"));
+  expect(checkbox()).toBeChecked();
+  rerender(view(false));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  rerender(view(true));
+  expect(checkbox()).not.toBeChecked();
+  expect(onSelection).not.toHaveBeenCalled();
 });
 
 test("Orders adapter keeps external search and filters, converts to one-based pages, and supports read-only rows", async () => {
