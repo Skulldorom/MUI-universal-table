@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import UniversalTable from "../src/index.js";
 
@@ -333,6 +333,42 @@ test("server bulk toggles affect only the loaded page and bulk actions get stabl
   expect(selectAll()).toBeChecked();
   await user.click(screen.getByTestId("TaskIcon").closest("button"));
   expect(onSelection).toHaveBeenCalledWith([0, 1, 2, 3, 4, 5]);
+});
+
+test("temporarily hiding server selection during a page request retains IDs and keeps bulk actions unavailable", async () => {
+  const user = userEvent.setup();
+  const onSelection = jest.fn();
+  const onPaginationChange = jest.fn();
+  const view = (page, data, selectRows) => (
+    <UniversalTable {...server} page={page} data={data} loading={!selectRows}
+      selectRows={selectRows} selectID="id" onPaginationChange={onPaginationChange}
+      onSelection={onSelection} />
+  );
+  const selectPage = () => screen.getByRole("checkbox", { name: "Select all rows on this page" });
+  const action = { name: /apply action to selected rows/i };
+  const { rerender } = render(view(0, makeRows(5), true));
+  await user.click(selectPage());
+  expect(screen.getByText("5 selected")).toBeVisible();
+  await user.click(navigation("next"));
+  expect(onPaginationChange).toHaveBeenLastCalledWith({ page: 1, pageSize: 5 });
+
+  rerender(view(1, [], false));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("button", action)).not.toBeInTheDocument());
+  expect(onSelection).not.toHaveBeenCalled();
+
+  rerender(view(1, makeRows(5, 5), true));
+  expect(screen.getByText("5 selected")).toBeVisible();
+  expect(selectPage()).not.toBeChecked();
+  await user.click(selectPage());
+  expect(screen.getByText("10 selected")).toBeVisible();
+  await user.click(selectPage());
+  expect(screen.getByText("5 selected")).toBeVisible();
+  expect(selectPage()).not.toBeChecked();
+  await user.click(selectPage());
+  await user.click(screen.getByRole("button", action));
+  expect(onSelection).toHaveBeenCalledTimes(1);
+  expect(onSelection).toHaveBeenCalledWith([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test("Orders adapter keeps external search and filters, converts to one-based pages, and supports read-only rows", async () => {

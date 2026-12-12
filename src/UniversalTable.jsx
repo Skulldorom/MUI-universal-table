@@ -85,7 +85,11 @@ export default function UniversalTable({
   const generation = source.generation + Number(source.data !== data);
   if (source.data !== data) setSource({ data, generation });
   const entries = React.useMemo(() => getRowEntries(data, selectID, generation), [data, selectID, generation]);
-  const selectionScope = JSON.stringify([selectRows, selectID, serverPagination, selectID ? null : generation]);
+  // In server mode, selectRows can temporarily hide selection during a page
+  // request. The dataset (and its ID field) still owns the stored selection.
+  const selectionScope = JSON.stringify([
+    serverPagination, selectID, serverPagination ? null : selectRows, selectID ? null : generation,
+  ]);
   const { rows, searchTerm, setSearchTerm, ready } = useSearchableRows(
     entries,
     head,
